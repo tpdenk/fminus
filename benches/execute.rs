@@ -3,6 +3,11 @@
 //   N=2000: min=16.87ms median=17.19ms
 //   ratio median(2000)/median(1000) = 2.32x
 //
+// POST-REFACTOR (immutable Value + im::Vector, O(1) append), K=15:
+//   N=1000: min=1.46ms median=2.25ms
+//   N=2000: min=2.48ms median=2.57ms
+//   ratio median(2000)/median(1000) = 1.15x (quadratic term eliminated)
+//
 // Program executed (per N), list-rebuild is quadratic on the current interpreter:
 //   acc := [];
 //   1..N each \i -> (acc = acc append i);

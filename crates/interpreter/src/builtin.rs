@@ -1,11 +1,12 @@
 use std::fs::read_to_string;
 use std::rc::Rc;
 
+use im::Vector;
 use parser::Identifier;
 
 use crate::eval::SeparateScope;
-use crate::scope::Scope;
-use crate::{Interpreter, RcValue};
+use crate::value::{Slot, Value};
+use crate::Interpreter;
 
 impl Interpreter {
     pub fn register_builtins(&mut self) {
@@ -32,204 +33,152 @@ impl Interpreter {
     pub fn register_builtin(
         &mut self,
         name: impl Into<String>,
-        func: impl Fn(&mut Interpreter, Vec<RcValue>) -> Option<RcValue> + 'static,
+        func: impl Fn(&mut Interpreter, Vec<Value>) -> Option<Value> + 'static,
     ) {
-        self.current_scope().declare_variable(
+        self.declare(
             Identifier(name.into()),
-            RcValue::builtin(Rc::new(move |interpreter, args| func(interpreter, args))),
+            Value::Builtin(Rc::new(func)),
         );
     }
 
-    pub fn builtin_append(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_append(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-        let list = args[0].clone_deep();
-        list.lock()
-            .unwrap()
-            .list_mut()
-            .expect("left arg must be list")
-            .push(args[1].clone_deep());
-        Some(list)
+        let mut args = args.into_iter();
+        let list = args.next().unwrap();
+        let item = args.next().unwrap();
+        let Value::List(mut list) = list else {
+            self.error("left arg must be list");
+        };
+        list.push_back(item);
+        Some(Value::List(list))
     }
 
-    pub fn builtin_builtin(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_builtin(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 1, &args);
-        if args[0].lock().unwrap().builtin().is_none() {
+        if args[0].builtin_fn().is_none() {
             self.error("expected builtin");
         }
         None
     }
 
-    pub fn builtin_chars(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_chars(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 1, &args);
-
-        let res = args[0]
-            .lock()
-            .unwrap()
-            .string()
-            .expect("arg must be a string")
-            .chars()
-            .map(|c| RcValue::string(c.to_string()))
-            .collect::<Vec<_>>();
-        Some(RcValue::list(res))
+        let string = args[0].string().expect("arg must be a string");
+        let res: Vector<Value> = string.chars().map(|c| Value::text(c.to_string())).collect();
+        Some(Value::List(res))
     }
 
-    pub fn builtin_each(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_each(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-        let list = args[0].lock().unwrap();
-        let list = list.list().expect("left arg must be list");
-
-        let function = args[1].lock().unwrap();
-        for arg in list {
-            let args = vec![arg.clone()];
-            if let Some(builtin) = function.builtin() {
-                self.with_scope(Scope::new_unnamed(), |interpreter| {
-                    builtin(interpreter, args);
-                });
-            } else if let Some(lambda) = function.lambda().cloned() {
-                // captured environment
-                self.with_scope(lambda.captured_environment, |interpreter| {
-                    // arguments
-                    interpreter.with_scope(Scope::new_unnamed(), |interpreter| {
-                        for (name, value) in lambda.args.into_iter().zip(args) {
-                            interpreter.current_scope().declare_variable(name, value);
-                        }
-                        interpreter.eval_expression(lambda.body);
-                    });
-                });
-            } else {
-                self.error("expected function or lambda");
-            }
+        let mut args = args.into_iter();
+        let list = args.next().unwrap();
+        let function = args.next().unwrap();
+        let Value::List(list) = list else {
+            self.error("left arg must be list");
+        };
+        for element in list {
+            self.call_value("<each>", &function, vec![Slot::new(element)]);
         }
         None
     }
 
-    pub fn builtin_echo(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
-        let res = format!(
-            "{}",
-            args.iter()
-                .map(|arg| format!("{}", arg.lock().unwrap()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
-        Some(RcValue::string(res))
+    pub fn builtin_echo(&mut self, args: Vec<Value>) -> Option<Value> {
+        let res = args
+            .iter()
+            .map(|arg| format!("{}", arg))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some(Value::text(res))
     }
 
-    pub fn builtin_concat(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_concat(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-
-        let left = args[0].lock().unwrap();
-        let right = args[1].lock().unwrap();
-
-        let left = left.string().expect("left arg must be string");
-        let right = right.string().expect("right arg must be string");
-
-        let res = format!("{}{}", left, right);
-
-        Some(RcValue::string(res))
+        let left = args[0].string().expect("left arg must be string");
+        let right = args[1].string().expect("right arg must be string");
+        Some(Value::text(format!("{}{}", left, right)))
     }
 
-    pub fn builtin_equals(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_equals(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-        let left = args[0].lock().unwrap();
-        let right = args[1].lock().unwrap();
-        Some(RcValue::boolean(left.eq(&right)))
+        Some(Value::Boolean(args[0] == args[1]))
     }
 
-    pub fn builtin_error(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
-        let binding = self.builtin_echo(args).unwrap();
-        let binding = binding.lock().unwrap();
-        let msg = binding.string().unwrap();
-        self.error(msg)
+    pub fn builtin_error(&mut self, args: Vec<Value>) -> Option<Value> {
+        let message = self.builtin_echo(args).unwrap();
+        let message = message.string().unwrap();
+        self.error(message)
     }
 
-    pub fn builtin_print(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
-        println!(
-            "{}",
-            self.builtin_echo(args)
-                .unwrap()
-                .lock()
-                .unwrap()
-                .string()
-                .unwrap()
-        );
+    pub fn builtin_print(&mut self, args: Vec<Value>) -> Option<Value> {
+        let message = self.builtin_echo(args).unwrap();
+        println!("{}", message.string().unwrap());
         None
     }
 
-    pub fn builtin_read_file(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_read_file(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 1, &args);
-        let guard = args[0].lock().unwrap();
-        let path = guard.string().expect("arg must be string");
+        let path = args[0].string().expect("arg must be string");
         let content = read_to_string(path).unwrap();
-        Some(RcValue::string(content))
+        Some(Value::text(content))
     }
 
-    pub fn builtin_range(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_range(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-        let left = args[0].lock().unwrap();
-        let right = args[1].lock().unwrap();
-        match (left.number(), right.number()) {
-            (Some(left), Some(right)) => Some(RcValue::list(
-                (left..right).map(|i| RcValue::number(i)).collect(),
-            )),
+        match (args[0].number(), args[1].number()) {
+            (Some(left), Some(right)) => Some(Value::List((left..right).map(Value::Number).collect())),
             _ => self.error("expected numbers"),
         }
     }
 
-    fn builtin_search(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    fn builtin_search(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 2, &args);
-
-        // search takes two strings, the first is the string to search in, the second is the regexp
-        // to search for
-
-        let haystack = args[0].lock().unwrap();
-        let needle = args[1].lock().unwrap();
-
-        let haystack = haystack.string().expect("left arg must be string");
-        let needle = needle.string().expect("right arg must be string");
-
-        let list: Vec<_> = regex::Regex::new(needle)
+        let haystack = args[0].string().expect("left arg must be string");
+        let needle = args[1].string().expect("right arg must be string");
+        let list: Vector<Value> = regex::Regex::new(needle)
             .unwrap()
             .captures_iter(haystack)
             .flat_map(|captures| {
                 captures
                     .iter()
                     .skip(1)
-                    .filter_map(|capture| capture.map(|c| c.as_str().to_string()))
+                    .filter_map(|capture| capture.map(|c| c.as_str().to_owned()))
                     .collect::<Vec<_>>()
             })
-            .map(|capture| RcValue::string(capture))
+            .map(Value::text)
             .collect();
-
-        Some(RcValue::list(list))
+        Some(Value::List(list))
     }
 
-    fn builtin_source(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    fn builtin_source(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 1, &args);
-        let guard = args[0].lock().unwrap();
-        let path = guard.string().expect("arg must be string");
+        let path = args[0].string().expect("arg must be string");
         let content = read_to_string(path).unwrap();
         let block = parser::parse(&content).block;
 
-        // we need to step out one scope to get the scope of the caller, in which we want to evalate
-        // the new file
-        let our_scope = self.scopes.pop().unwrap();
-        let res = self.eval_block(block, SeparateScope::No);
-        self.scopes.push(our_scope); // push it back - nothing ever happened
+        // Source files declare into the global table, so hide the caller's
+        // lexical frames while evaluating the top-level block.
+        let saved = std::mem::take(&mut self.frames);
+        let res = self.eval_block(&block, SeparateScope::No);
+        self.frames = saved;
         res
     }
 
-    pub fn builtin_tail(&mut self, args: Vec<RcValue>) -> Option<RcValue> {
+    pub fn builtin_tail(&mut self, args: Vec<Value>) -> Option<Value> {
         must_n_args(self, 1, &args);
-
-        let arg = args[0].clone_deep();
-        let list = arg.lock().unwrap();
-        let mut list = list.list().expect("left arg must be list").clone();
-        let first = list.remove(0);
-        Some(RcValue::list(vec![first, RcValue::list(list)]))
+        let Value::List(list) = &args[0] else {
+            self.error("arg must be list");
+        };
+        if list.is_empty() {
+            self.error("tail of empty list");
+        }
+        let first = list.get(0).cloned().unwrap();
+        let rest = list.skip(1);
+        let res: Vector<Value> = [first, Value::List(rest)].into_iter().collect();
+        Some(Value::List(res))
     }
 }
 
-fn must_n_args(interpreter: &mut Interpreter, n: usize, args: &[RcValue]) {
+fn must_n_args(interpreter: &mut Interpreter, n: usize, args: &[Value]) {
     if args.len() != n {
         interpreter.error(format!("expected {} arguments, got {}", n, args.len()).as_str());
     }
@@ -237,13 +186,11 @@ fn must_n_args(interpreter: &mut Interpreter, n: usize, args: &[RcValue]) {
 
 fn create_builtin_binary_arith_op(
     op: impl Fn(i64, i64) -> i64 + 'static,
-) -> impl Fn(&mut Interpreter, Vec<RcValue>) -> Option<RcValue> + 'static {
-    move |interpreter: &mut Interpreter, args: Vec<RcValue>| -> Option<RcValue> {
+) -> impl Fn(&mut Interpreter, Vec<Value>) -> Option<Value> + 'static {
+    move |interpreter: &mut Interpreter, args: Vec<Value>| -> Option<Value> {
         must_n_args(interpreter, 2, &args);
-        let left = args[0].lock().unwrap();
-        let right = args[1].lock().unwrap();
-        match (left.number(), right.number()) {
-            (Some(left), Some(right)) => Some(RcValue::number(op(left, right))),
+        match (args[0].number(), args[1].number()) {
+            (Some(left), Some(right)) => Some(Value::Number(op(left, right))),
             _ => interpreter.error("expected numbers"),
         }
     }

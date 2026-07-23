@@ -1,117 +1,48 @@
+use std::cell::Cell;
 use std::fmt::{Display, Formatter};
-use std::ops::Deref;
 use std::rc::Rc;
-use std::sync::Mutex;
 
+use im::Vector;
 use parser::{Expression, Identifier};
 
-use crate::scope::Scope;
 use crate::Interpreter;
 
-#[derive(Clone)]
-pub struct RcValue(Rc<Mutex<Value>>);
+pub type BuiltinFn = dyn Fn(&mut Interpreter, Vec<Value>) -> Option<Value>;
 
-impl Deref for RcValue {
-    type Target = Mutex<Value>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl RcValue {
-    pub fn new(value: Value) -> Self {
-        Self(Rc::new(Mutex::new(value)))
-    }
-
-    pub fn nil() -> Self {
-        Self::new(Value::Nil)
-    }
-
-    pub fn number(value: i64) -> Self {
-        Self::new(Value::Number(value))
-    }
-
-    pub fn string(value: String) -> Self {
-        Self::new(Value::String(value))
-    }
-
-    pub fn list(value: Vec<RcValue>) -> Self {
-        Self::new(Value::List(value))
-    }
-
-    pub fn boolean(value: bool) -> Self {
-        Self::new(Value::Boolean(value))
-    }
-
-    pub fn builtin(value: Rc<dyn Fn(&mut Interpreter, Vec<RcValue>) -> Option<RcValue>>) -> Self {
-        Self::new(Value::Builtin(value))
-    }
-
-    pub fn lambda(value: Lambda) -> Self {
-        Self::new(Value::Lambda(value))
-    }
-
-    pub fn clone_deep(&self) -> Self {
-        Self::new(self.clone_inner())
-    }
-
-    pub fn clone_inner(&self) -> Value {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl From<Value> for RcValue {
-    fn from(value: Value) -> Self {
-        Self::new(value)
-    }
-}
-
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub enum Value {
+    #[default]
     Nil,
     Number(i64),
-    String(String),
-    List(Vec<RcValue>),
     Boolean(bool),
-    Builtin(Rc<dyn Fn(&mut Interpreter, Vec<RcValue>) -> Option<RcValue>>),
-    Lambda(Lambda),
+    String(Rc<str>),
+    List(Vector<Value>),
+    Builtin(Rc<BuiltinFn>),
+    Lambda(Rc<LambdaObj>),
 }
 
-#[derive(Clone)]
-pub struct Lambda {
+pub struct LambdaObj {
     pub by_reference: bool,
-    pub captured_environment: Scope,
-    pub args: Vec<Identifier>,
+    pub parameters: Vec<Identifier>,
     pub body: Expression,
-}
-
-impl PartialEq for Value {
-    fn eq(&self, other: &Self) -> bool {
-        match self {
-            Value::Nil => other.nil().is_some(),
-            Value::Number(v) => other.number().map(|o| v == &o).unwrap_or(false),
-            Value::String(v) => other.string().map(|o| v == o).unwrap_or(false),
-            Value::List(v) => other
-                .list()
-                .map(|o| {
-                    o.len() == v.len()
-                        && o.iter()
-                            .zip(v.iter())
-                            .all(|(a, b)| a.lock().unwrap().eq(&b.lock().unwrap()))
-                })
-                .unwrap_or(false),
-            Value::Boolean(v) => other.boolean().map(|o| v == &o).unwrap_or(false),
-            Value::Builtin(_) => false,
-            Value::Lambda(_) => false,
-        }
-    }
+    pub captured: Vec<(Identifier, Rc<Slot>)>,
 }
 
 impl Value {
-    pub fn nil(&self) -> Option<()> {
+    pub fn text(value: impl Into<Rc<str>>) -> Self {
+        Value::String(value.into())
+    }
+
+    pub fn number(&self) -> Option<i64> {
         match self {
-            Value::Nil => Some(()),
+            Value::Number(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn string(&self) -> Option<&str> {
+        match self {
+            Value::String(v) => Some(v),
             _ => None,
         }
     }
@@ -123,47 +54,37 @@ impl Value {
         }
     }
 
-    pub fn number(&self) -> Option<i64> {
-        match self {
-            Value::Number(v) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn string(&self) -> Option<&String> {
-        match self {
-            Value::String(v) => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn list(&self) -> Option<&Vec<RcValue>> {
+    pub fn list(&self) -> Option<&Vector<Value>> {
         match self {
             Value::List(v) => Some(v),
             _ => None,
         }
     }
 
-    pub fn list_mut(&mut self) -> Option<&mut Vec<RcValue>> {
-        match self {
-            Value::List(v) => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn builtin(
-        &self,
-    ) -> Option<&Rc<dyn Fn(&mut Interpreter, Vec<RcValue>) -> Option<RcValue>>> {
+    pub fn builtin_fn(&self) -> Option<&Rc<BuiltinFn>> {
         match self {
             Value::Builtin(v) => Some(v),
             _ => None,
         }
     }
 
-    pub fn lambda(&self) -> Option<&Lambda> {
+    pub fn lambda_obj(&self) -> Option<&Rc<LambdaObj>> {
         match self {
             Value::Lambda(v) => Some(v),
             _ => None,
+        }
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Value::Nil, Value::Nil) => true,
+            (Value::Number(a), Value::Number(b)) => a == b,
+            (Value::Boolean(a), Value::Boolean(b)) => a == b,
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::List(a), Value::List(b)) => a == b,
+            _ => false,
         }
     }
 }
@@ -180,7 +101,7 @@ impl Display for Value {
                     if i != 0 {
                         write!(f, ", ")?;
                     }
-                    write!(f, "{}", item.lock().unwrap())?;
+                    write!(f, "{}", item)?;
                 }
                 write!(f, "]")
             }
@@ -188,5 +109,29 @@ impl Display for Value {
             Value::Builtin(_) => write!(f, "<builtin>"),
             Value::Lambda(_) => write!(f, "<lambda>"),
         }
+    }
+}
+
+/// A mutable binding slot holding an immutable [`Value`].
+///
+/// Uses [`Cell`] rather than `RefCell`. Reads move the value out and put a
+/// cheap clone back, which is free because `Value: Clone` is O(1). Closures
+/// share a binding by capturing its `Rc<Slot>`, so mutation propagates without
+/// interior-mutability borrow panics.
+pub struct Slot(Cell<Value>);
+
+impl Slot {
+    pub fn new(value: Value) -> Rc<Slot> {
+        Rc::new(Slot(Cell::new(value)))
+    }
+
+    pub fn get(&self) -> Value {
+        let value = self.0.take();
+        self.0.set(value.clone());
+        value
+    }
+
+    pub fn set(&self, value: Value) {
+        self.0.set(value);
     }
 }
