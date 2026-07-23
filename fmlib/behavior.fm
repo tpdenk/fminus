@@ -1,0 +1,209 @@
+assert_eq := \l, r, msg -> (
+    if (l != r) (
+        error('failed:', msg, 'expected:', l, 'got:', r);
+    );
+);
+
+(\->(
+    print 'arithmetic';
+    assert_eq(3, 1 + 2, 'addition');
+    assert_eq(2, 3 - 1, 'subtraction');
+    assert_eq(6, 2 * 3, 'multiplication');
+    assert_eq(2, 6 / 3, 'division truncates');
+    assert_eq(2, 7 / 3, 'division truncates toward zero');
+    assert_eq(-1, 0 - 1, 'unary minus via subtraction');
+    assert_eq(-2, -1 - 1, 'negative literals');
+    assert_eq(9, 1 + 2 * 3, 'left-associative, no precedence');
+    assert_eq(24, 10 - 2 * 3, 'left-associative, no precedence');
+    assert_eq(-4, 1 - 2 - 3, 'subtraction is left-associative');
+    assert_eq(1, 6 / 2 / 3, 'division is left-associative');
+    assert_eq(1, 7 mod 3, 'modulo');
+    assert_eq(0, 6 mod 2, 'modulo evenly divides');
+    assert_eq(-1, -7 mod 3, 'modulo keeps sign of dividend');
+))();
+
+(\->(
+    print 'comparison';
+    assert_eq(true, 1 < 2, 'less than');
+    assert_eq(false, 2 < 2, 'less than is strict');
+    assert_eq(true, 3 > 2, 'greater than');
+    assert_eq(false, 2 > 2, 'greater than is strict');
+    assert_eq(true, 2 <= 2, 'less or equal at boundary');
+    assert_eq(false, 3 <= 2, 'less or equal');
+    assert_eq(true, 2 >= 2, 'greater or equal at boundary');
+    assert_eq(false, 1 >= 2, 'greater or equal');
+    assert_eq(true, -3 < -1, 'comparison with negatives');
+    assert_eq(true, 1 == 1, 'equality');
+    assert_eq(false, 1 == 2, 'inequality by ==');
+    assert_eq(true, 1 != 2, 'not equal');
+    assert_eq(false, 1 != 1, 'not equal is false when equal');
+))();
+
+(\->(
+    print 'booleans';
+    assert_eq(true, true && true, 'and both true');
+    assert_eq(false, true && false, 'and one false');
+    assert_eq(true, true || false, 'or one true');
+    assert_eq(false, false || false, 'or both false');
+    assert_eq(false, ! true, 'not true');
+    assert_eq(true, ! false, 'not false');
+    assert_eq(true, !(1 == 2), 'not of comparison');
+    assert_eq(true, true && false || true, 'left-associative boolean chain');
+    assert_eq(false, 2 + 2 < 3, 'arithmetic then comparison');
+))();
+
+(\->(
+    print 'nil';
+    nothing := if (false) (1);
+    assert_eq(true, nothing == nothing, 'nil equals itself');
+    assert_eq(false, nothing == 0, 'nil is not zero');
+    assert_eq(false, nothing == '', 'nil is not empty string');
+    assert_eq(false, nothing == [], 'nil is not empty list');
+    assert_eq(true, (if (true) (7)) == 7, 'true if yields its value');
+))();
+
+(\->(
+    print 'strings';
+    assert_eq('ab', 'a' $ 'b', 'concat');
+    assert_eq('x', '' $ 'x', 'concat with empty left');
+    assert_eq('abc', 'abc' $ '', 'concat with empty right');
+    assert_eq(true, 'abc' == 'abc', 'string equality');
+    assert_eq(false, 'abc' == 'abd', 'string inequality');
+    assert_eq(true, '' == '', 'empty strings are equal');
+    assert_eq('it\'s', 'it\'s', 'escaped single quote');
+    assert_eq(['a', 'b', 'c'], chars('abc'), 'chars splits into characters');
+    assert_eq([], chars(''), 'chars of empty string is empty');
+    assert_eq('a-b-c', ['a', 'b', 'c'] join '-', 'join with separator');
+    assert_eq('', join([], '-'), 'join of empty list is empty string');
+    assert_eq('abc', ['a', 'b', 'c'] join '', 'join with empty separator');
+    assert_eq(['a', 'b', 'c'], 'a,b,c' split ',', 'split on separator');
+    assert_eq(['a', 'b', 'c'], 'a1b1c' split_fn \x -> x == '1', 'split on predicate');
+    assert_eq(['x', 'y'], lines('x
+y'), 'lines splits on newline');
+    assert_eq(123, atoi('123'), 'atoi positive');
+    assert_eq(-42, atoi('-42'), 'atoi negative');
+    assert_eq(0, atoi('0'), 'atoi zero');
+))();
+
+(\->(
+    print 'flat lists';
+    l := [10, 20, 30];
+    assert_eq(3, len(l), 'len');
+    assert_eq(0, len([]), 'len of empty');
+    assert_eq(10, first(l), 'first');
+    assert_eq(20, second(l), 'second');
+    assert_eq(30, third(l), 'third');
+    assert_eq(30, last(l), 'last');
+    assert_eq(20, l(1), 'index by position');
+    assert_eq([10, 20, 30, 40], l push_back 40, 'push_back appends');
+    assert_eq([5, 10, 20, 30], l push_front 5, 'push_front prepends');
+    assert_eq([10, 20, 30], l, 'source list unchanged by push');
+    assert_eq([20, 30], remove_first(l), 'remove_first');
+    assert_eq([10, 20], remove_last(l), 'remove_last');
+    assert_eq([30, 20, 10], reverse(l), 'reverse');
+    assert_eq([10, [20, 30]], tail(l), 'tail splits head from rest');
+    assert_eq([1, 2, 3, 4], [1, 2] ++ [3, 4], 'concat lists');
+    assert_eq([1, 2], [] ++ [1, 2], 'concat with empty left');
+    assert_eq([1, 2], [1, 2] ++ [], 'concat with empty right');
+    assert_eq([1, 2, 3, 4], 1 .. 5, 'exclusive range');
+    assert_eq([1, 2, 3, 4, 5], 1 ..= 5, 'inclusive range');
+    assert_eq([], 5 .. 5, 'empty range');
+    assert_eq([[1, 3], [1, 4], [2, 3], [2, 4]], [1, 2] ** [3, 4], 'cartesian product');
+))();
+
+(\->(
+    print 'nested lists';
+    grid := [[1, 2], [3, 4]];
+    row := grid(0);
+    assert_eq([1, 2], row, 'row is a nested list');
+    assert_eq(2, row(1), 'index into a bound nested list');
+    assert_eq([3, 4], grid(1), 'second row');
+    assert_eq(true, [[1, 2], [3]] == [[1, 2], [3]], 'deep structural equality');
+    assert_eq(false, [[1, 2], [3]] == [[1, 2], [4]], 'deep inequality');
+    assert_eq([[1, [2, [3]]]], [[1, [2, [3]]]], 'deeply nested literal round-trips');
+    deep := [1, [2, [3, [4]]]];
+    a := deep(1);
+    b := a(1);
+    assert_eq([3, [4]], b, 'descend two levels via bindings');
+    assert_eq([[1, [1]], [2, [2]], [3, [3]]], map([1, 2, 3], \x -> [x, [x]]), 'map producing nested pairs');
+    assert_eq([1, 1, 2, 2], [1, 2] flat_map \x -> [x, x], 'flat_map flattens one level');
+    assert_eq([1, [2, 3], 4], [[1], [[2, 3]], [4]] flat_map \x -> x, 'flat_map only flattens the outer level');
+    assert_eq([0, 1, 2], enumerate(['a', 'b', 'c']) map \p -> first(p), 'enumerate indices');
+    assert_eq(['a', 'b', 'c'], enumerate(['a', 'b', 'c']) map \p -> last(p), 'enumerate values');
+))();
+
+(\->(
+    print 'higher-order';
+    assert_eq([2, 4, 6], [1, 2, 3] map \x -> x * 2, 'map');
+    assert_eq([], [] map \x -> x, 'map of empty');
+    assert_eq([1, 3], [1, 2, 3] filter \x -> x != 2, 'filter');
+    assert_eq([2, 3], [1, 2, 3] filter \x -> x >= 2, 'filter with comparison');
+    assert_eq([], [] filter \x -> true, 'filter of empty');
+    assert_eq(6, [1, 2, 3] fold \a, b -> a + b, 'fold sum');
+    assert_eq(5, [5] fold \a, b -> a + b, 'fold single element');
+    assert_eq(-8, [1, 2, 3, 4] fold \a, b -> a - b, 'fold left-associates');
+    assert_eq([1, 4, 9], [1, 2, 3] peek \x -> x * x, 'peek maps each');
+    apply := \f, x -> f(x);
+    assert_eq(105, apply(\y -> y + 100, 5), 'apply a passed function');
+    makeAdder := \n -> (\x -> x + n);
+    addTen := makeAdder(10);
+    assert_eq(17, addTen(7), 'closure captures its creator argument');
+    assert_eq(9, 3 then \x -> x * x, 'then applies a unary function');
+))();
+
+(\->(
+    print 'value semantics and ref';
+    a := [1, 2];
+    b := a append 3;
+    assert_eq([1, 2], a, 'append does not mutate the source');
+    assert_eq([1, 2, 3], b, 'append returns a new list');
+    outer := [[1]];
+    inner := outer(0);
+    grown := inner append 2;
+    assert_eq([[1]], outer, 'mutating a copy leaves nested source intact');
+    assert_eq([1, 2], grown, 'grown copy holds the new element');
+
+    mutate := \ref l -> (l = l append 99);
+    x := [1];
+    mutate(x);
+    assert_eq([1, 99], x, 'ref parameter mutates the caller binding');
+
+    keep := \l -> (l = l append 99);
+    y := [1];
+    keep(y);
+    assert_eq([1], y, 'non-ref parameter leaves the caller binding unchanged');
+))();
+
+(\->(
+    print 'closures';
+    counter := (v := 0; \-> (v = v + 1; v));
+    assert_eq(1, counter(), 'first call');
+    assert_eq(2, counter(), 'second call increments shared state');
+    assert_eq(3, counter(), 'third call increments shared state');
+
+    cell := (x := 0; [\-> x, \v -> x = v]);
+    get := cell(0);
+    set := cell(1);
+    assert_eq(0, get(), 'getter sees initial value');
+    set(42);
+    assert_eq(42, get(), 'getter sees value written by setter');
+    set('hello');
+    assert_eq('hello', get(), 'shared cell holds any value type');
+))();
+
+fac := \n -> if (n == 0) (1) else (n * fac(n - 1));
+sum := \l -> if (len(l) == 0) (0) else (first(l) + sum(remove_first(l)));
+fib := \n -> if (n < 2) (n) else (fib(n - 1) + fib(n - 2));
+
+(\->(
+    print 'recursion (top-level self-reference)';
+    assert_eq(1, fac(0), 'factorial base case');
+    assert_eq(120, fac(5), 'factorial recursive case');
+    assert_eq(0, sum([]), 'recursive sum of empty');
+    assert_eq(10, sum([1, 2, 3, 4]), 'recursive sum');
+    assert_eq(0, fib(0), 'fib 0');
+    assert_eq(1, fib(1), 'fib 1');
+    assert_eq(13, fib(7), 'fib 7');
+))();
+
+print 'behavior: all checks passed';
