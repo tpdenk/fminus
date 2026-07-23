@@ -15,3 +15,14 @@ members = [
     "crates/parser",
     "crates/interpreter",
 ]
+
+[[bench]]
+name = "parse"
+harness = false
+
+[[bench]]
+name = "execute"
+harness = false
+
+[dev-dependencies]
+parser = { path = "crates/parser" }
