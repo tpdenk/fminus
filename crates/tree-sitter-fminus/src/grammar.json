@@ -1,4 +1,5 @@
 {
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/grammar.schema.json",
   "name": "fminus",
   "rules": {
     "source_file": {
@@ -473,7 +474,7 @@
     },
     "identifier": {
       "type": "PATTERN",
-      "value": "[a-zA-Z_!*=+\\-/$.&|]+"
+      "value": "[a-zA-Z_!*=+\\-/$.&|<>]+"
     },
     "number_literal": {
       "type": "PATTERN",
@@ -638,6 +639,6 @@
   ],
   "externals": [],
   "inline": [],
-  "supertypes": []
+  "supertypes": [],
+  "reserved": {}
 }
-

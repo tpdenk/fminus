@@ -28,6 +28,8 @@ impl Interpreter {
         self.register_builtin("$", Self::builtin_concat);
         self.register_builtin("==", Self::builtin_equals);
         self.register_builtin("..", Self::builtin_range);
+        self.register_builtin("<", create_builtin_binary_cmp_op(|a, b| a < b));
+        self.register_builtin(">", create_builtin_binary_cmp_op(|a, b| a > b));
     }
 
     pub fn register_builtin(
@@ -191,6 +193,18 @@ fn create_builtin_binary_arith_op(
         must_n_args(interpreter, 2, &args);
         match (args[0].number(), args[1].number()) {
             (Some(left), Some(right)) => Some(Value::Number(op(left, right))),
+            _ => interpreter.error("expected numbers"),
+        }
+    }
+}
+
+fn create_builtin_binary_cmp_op(
+    op: impl Fn(i64, i64) -> bool + 'static,
+) -> impl Fn(&mut Interpreter, Vec<Value>) -> Option<Value> + 'static {
+    move |interpreter: &mut Interpreter, args: Vec<Value>| -> Option<Value> {
+        must_n_args(interpreter, 2, &args);
+        match (args[0].number(), args[1].number()) {
+            (Some(left), Some(right)) => Some(Value::Boolean(op(left, right))),
             _ => interpreter.error("expected numbers"),
         }
     }

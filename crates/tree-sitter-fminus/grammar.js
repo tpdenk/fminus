@@ -120,7 +120,7 @@ module.exports = grammar({
             $.expression,
         )),
 
-        identifier: $ => /[a-zA-Z_!*=+\-/$.&|]+/,
+        identifier: $ => /[a-zA-Z_!*=+\-/$.&|<>]+/,
 
         number_literal: $ => /\d+/,
 

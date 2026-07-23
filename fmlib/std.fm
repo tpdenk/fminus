@@ -15,6 +15,8 @@ builtin(/);
 builtin($);
 builtin(==);
 builtin(..);
+builtin(<);
+builtin(>);
 
 copy := \v -> v;
 
@@ -51,6 +53,10 @@ copy := \v -> v;
 );
 
 != := \ref l, r -> !(l == r);
+
+<= := \ref a, b -> !(a > b);
+
+>= := \ref a, b -> !(a < b);
 
 mod := \ref a, b -> a - ((a / b) * b);
 

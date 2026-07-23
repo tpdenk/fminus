@@ -73,3 +73,16 @@ fn range_inclusive() {
 fn string_concat() {
     assert_eq!(eval("'a' $ 'b'"), "ab", "'a' $ 'b' should be ab");
 }
+
+#[test]
+fn comparisons() {
+    assert!(boolean("1 < 2"), "1 < 2 should be true");
+    assert!(!boolean("2 < 2"), "2 < 2 should be false");
+    assert!(boolean("3 > 2"), "3 > 2 should be true");
+    assert!(!boolean("2 > 2"), "2 > 2 should be false");
+    assert!(boolean("2 <= 2"), "2 <= 2 should be true");
+    assert!(!boolean("3 <= 2"), "3 <= 2 should be false");
+    assert!(boolean("2 >= 2"), "2 >= 2 should be true");
+    assert!(!boolean("1 >= 2"), "1 >= 2 should be false");
+    assert!(boolean("-1 < 0"), "-1 < 0 should be true");
+}
