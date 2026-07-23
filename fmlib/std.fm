@@ -52,6 +52,8 @@ copy := \v -> v;
 
 != := \ref l, r -> !(l == r);
 
+mod := \ref a, b -> a - ((a / b) * b);
+
 then := \ref v, f -> f(v);
 
 len := \ref l -> (

@@ -201,3 +201,12 @@ b'), 'lines should split on newlines');
     assert_eq(123, '123' then atoi, 'atoi should parse a positive integer');
     assert_eq(-42, '-42' then atoi, 'atoi should parse a negative integer');
 ))();
+
+(\->(
+    print 'test mod';
+    assert_eq(1, 7 mod 3, '7 mod 3 should be 1');
+    assert_eq(0, 6 mod 3, '6 mod 3 should be 0');
+    assert_eq(2, 10 mod 4, '10 mod 4 should be 2');
+    assert_eq(3, 3 mod 5, '3 mod 5 should be 3');
+    assert_eq(-1, -7 mod 3, '-7 mod 3 should be -1 (truncated remainder)');
+))();
