@@ -2,9 +2,6 @@ use std::collections::HashSet;
 
 use parser::{Block, ConditionAndBlock, Expression, Identifier, Lambda, Statement};
 
-/// Identifiers referenced in `lam.body` that are bound neither by the lambda's
-/// parameters nor by a declaration preceding their use. Returned deduplicated
-/// in first-seen order. These are the bindings a closure must capture.
 pub fn free_vars(lam: &Lambda) -> Vec<Identifier> {
     let bound: HashSet<Identifier> = lam.parameters.iter().cloned().collect();
     let mut out = vec![];

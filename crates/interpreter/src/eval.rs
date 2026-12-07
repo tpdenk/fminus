@@ -1,72 +1,79 @@
 use std::collections::HashMap;
+use std::fs::read_to_string;
 use std::iter::once;
 use std::rc::Rc;
 
-use parser::{
-    Assignment, Block, Declaration, Expression, FunctionCall, If, Lambda, SourceFile, Statement,
-};
+use parser::{Assignment, Block, Declaration, Expression, FunctionCall, If, Lambda, Statement};
+use runtime::{call_builtin, ops, Builtin, Error};
 
 use crate::freevars::free_vars;
 use crate::value::{LambdaObj, Slot, Value};
 use crate::Interpreter;
 
 #[derive(Eq, PartialEq, Copy, Clone)]
-pub enum SeparateScope {
+pub(crate) enum SeparateScope {
     Yes,
     No,
 }
 
 impl Interpreter {
-    pub fn eval_source_file(&mut self, source_file: &SourceFile) -> Option<Value> {
-        self.eval_block(&source_file.block, SeparateScope::No)
-    }
-
-    pub fn eval_block(&mut self, block: &Block, separate_scope: SeparateScope) -> Option<Value> {
+    pub(crate) fn eval_block(
+        &mut self,
+        block: &Block,
+        separate_scope: SeparateScope,
+    ) -> Result<Option<Value>, Error> {
         if separate_scope == SeparateScope::Yes {
             self.frames.push(HashMap::new());
         }
-        for statement in &block.statements {
-            self.eval_statement(statement);
-        }
-        let res = block
-            .value
-            .as_ref()
-            .map(|expression| self.eval_expression(expression));
+        let result = self.eval_block_in_current_frame(block);
         if separate_scope == SeparateScope::Yes {
             self.frames.pop();
         }
-        res
+        result
     }
 
-    pub fn eval_expression(&mut self, expression: &Expression) -> Value {
+    fn eval_block_in_current_frame(&mut self, block: &Block) -> Result<Option<Value>, Error> {
+        for statement in &block.statements {
+            self.eval_statement(statement)?;
+        }
+        block
+            .value
+            .as_ref()
+            .map(|expression| self.eval_expression(expression))
+            .transpose()
+    }
+
+    fn eval_scoped_block(&mut self, block: &Block) -> Result<Value, Error> {
+        Ok(self
+            .eval_block(block, SeparateScope::Yes)?
+            .unwrap_or(Value::Nil))
+    }
+
+    fn eval_expression(&mut self, expression: &Expression) -> Result<Value, Error> {
         match expression {
             Expression::Identifier(id) => self
                 .resolve(id)
-                .unwrap_or_else(|| panic!("variable '{}' not found", id.0))
-                .get(),
-            Expression::NumberLiteral(v) => Value::Number(
-                i64::try_from(v.0).expect("number literal out of range for i64"),
-            ),
-            Expression::StringLiteral(v) => Value::text(v.0.as_str()),
-            Expression::ListLiteral(v) => {
-                Value::List(v.0.iter().map(|e| self.eval_expression(e)).collect())
-            }
-            Expression::BooleanLiteral(v) => Value::Boolean(v.0),
+                .map(|slot| slot.get())
+                .ok_or_else(|| Error::variable_not_found(&id.0)),
+            Expression::NumberLiteral(v) => i64::try_from(v.0)
+                .map(Value::Number)
+                .map_err(|_| Error::number_literal_out_of_range()),
+            Expression::StringLiteral(v) => Ok(Value::text(&v.0)),
+            Expression::ListLiteral(v) => v.0.iter().map(|e| self.eval_expression(e)).collect(),
+            Expression::BooleanLiteral(v) => Ok(Value::Boolean(v.0)),
             Expression::FunctionCall(v) => self.eval_function_call(v),
-            Expression::Block(b) => self.eval_block(b, SeparateScope::Yes).unwrap_or(Value::Nil),
-            Expression::Lambda(v) => self.eval_lambda(v),
+            Expression::Block(b) => self.eval_scoped_block(b),
+            Expression::Lambda(v) => Ok(self.eval_lambda(v)),
             Expression::Assignment(v) => self.eval_assignment(v),
             Expression::If(v) => self.eval_if(v),
         }
     }
 
-    pub fn eval_lambda(&mut self, lambda: &Lambda) -> Value {
-        let mut captured = vec![];
-        for name in free_vars(lambda) {
-            if let Some(slot) = self.resolve_local(&name) {
-                captured.push((name, slot));
-            }
-        }
+    fn eval_lambda(&mut self, lambda: &Lambda) -> Value {
+        let captured = free_vars(lambda)
+            .into_iter()
+            .filter_map(|name| self.resolve_local(&name).map(|slot| (name, slot)))
+            .collect();
         Value::Lambda(Rc::new(LambdaObj {
             by_reference: lambda.by_reference,
             parameters: lambda.parameters.clone(),
@@ -75,78 +82,98 @@ impl Interpreter {
         }))
     }
 
-    pub fn eval_function_call(&mut self, function_call: &FunctionCall) -> Value {
-        let name = match &function_call.function {
-            Expression::Identifier(id) => id.0.clone(),
-            Expression::Lambda(_) => "<lambda>".to_owned(),
-            _ => "<unknown>".to_owned(),
-        };
-        let function = self.eval_expression(&function_call.function);
+    fn eval_function_call(&mut self, function_call: &FunctionCall) -> Result<Value, Error> {
+        if let Some(path) = self.include_path(function_call) {
+            return self.include(path);
+        }
+        let function = self.eval_expression(&function_call.function)?;
 
         if let Value::List(list) = &function {
-            if function_call.arguments.len() != 1 {
-                panic!("expected exactly one argument to list indexing");
-            }
-            let index = self
-                .eval_expression(&function_call.arguments[0])
-                .number()
-                .expect("index must be a number");
-            if index < 0 {
-                panic!("index must be positive, got {}", index);
-            }
-            return list.get(index as usize).cloned().unwrap_or_else(|| {
-                panic!(
-                    "index out of bounds: the len is {} but the index is {}",
-                    list.len(),
-                    index
-                )
-            });
+            let [index] = function_call.arguments.as_slice() else {
+                return Err(Error::index_argument_count());
+            };
+            let index = self.eval_expression(index)?;
+            return ops::index(list, &index);
         }
 
+        let label = match &function_call.function {
+            Expression::Identifier(id) => id.0.as_str(),
+            _ => "<unknown>",
+        };
         let arg_slots = function_call
             .arguments
             .iter()
             .map(|arg| self.eval_arg_slot(arg))
-            .collect();
-        self.call_value(&name, &function, arg_slots)
+            .collect::<Result<_, _>>()?;
+        self.call_value(label, &function, arg_slots)
     }
 
-    /// Resolve an argument to a slot. A bare identifier yields its shared slot
-    /// so `ref` parameters can mutate the caller binding. Anything else is a
-    /// fresh slot holding the evaluated value.
-    fn eval_arg_slot(&mut self, arg: &Expression) -> Rc<Slot> {
+    fn eval_arg_slot(&mut self, arg: &Expression) -> Result<Rc<Slot>, Error> {
         if let Expression::Identifier(id) = arg {
-            return self
+            let slot = self
                 .resolve(id)
-                .unwrap_or_else(|| panic!("variable '{}' not found", id.0));
+                .ok_or_else(|| Error::variable_not_found(&id.0))?;
+            return Ok(if self.is_constant(id) {
+                Slot::new(slot.get())
+            } else {
+                slot
+            });
         }
-        Slot::new(self.eval_expression(arg))
+        Ok(Slot::new(self.eval_expression(arg)?))
     }
 
-    /// Shared call dispatch used by function-call syntax and by `each`.
-    pub fn call_value(&mut self, name: &str, function: &Value, arg_slots: Vec<Rc<Slot>>) -> Value {
+    fn include_path<'a>(&self, function_call: &'a FunctionCall) -> Option<&'a str> {
+        let Expression::Identifier(callee) = &function_call.function else {
+            return None;
+        };
+        let [Expression::StringLiteral(path)] = function_call.arguments.as_slice() else {
+            return None;
+        };
+        (callee.0 == Builtin::Source.name() && self.resolve_local(callee).is_none())
+            .then_some(path.0.as_str())
+    }
+
+    fn include(&mut self, path: &str) -> Result<Value, Error> {
+        let content = read_to_string(path).map_err(|cause| Error::unreadable_file(path, &cause))?;
+        let unit = parser::parse(content);
+        let caller_frames = std::mem::take(&mut self.frames);
+        let result = self.eval_block(&unit.block, SeparateScope::No);
+        self.frames = caller_frames;
+        result
+            .map(|value| value.unwrap_or(Value::Nil))
+            .map_err(|error| error.traced(format!("{}<builtin>", Builtin::Source.name())))
+    }
+
+    pub(crate) fn call_value(
+        &mut self,
+        label: &str,
+        function: &Value,
+        arg_slots: Vec<Rc<Slot>>,
+    ) -> Result<Value, Error> {
         match function {
-            Value::Builtin(f) => {
-                let f = f.clone();
-                let args = arg_slots.iter().map(|slot| slot.get()).collect();
-                self.call_names.push(format!("{}<builtin>", name));
-                let res = f(self, args);
-                self.call_names.pop();
-                res.unwrap_or(Value::Nil)
+            Value::Builtin(builtin) => {
+                let args: Vec<Value> = arg_slots.iter().map(|slot| slot.get()).collect();
+                call_builtin(self, *builtin, &args)
+                    .map_err(|error| error.traced(format!("{label}<builtin>")))
             }
-            Value::Lambda(lambda) => {
-                let lambda = lambda.clone();
-                self.call_names.push(name.to_owned());
-                let res = self.call_lambda(&lambda, arg_slots);
-                self.call_names.pop();
-                res
-            }
-            _ => self.error("expected function or lambda"),
+            Value::Lambda(lambda) => self
+                .call_lambda(lambda, arg_slots)
+                .map_err(|error| error.traced(label)),
+            _ => Err(Error::not_callable()),
         }
     }
 
-    fn call_lambda(&mut self, lambda: &Rc<LambdaObj>, arg_slots: Vec<Rc<Slot>>) -> Value {
-        let saved = std::mem::take(&mut self.frames);
+    fn call_lambda(
+        &mut self,
+        lambda: &LambdaObj,
+        arg_slots: Vec<Rc<Slot>>,
+    ) -> Result<Value, Error> {
+        if arg_slots.len() < lambda.parameters.len() {
+            return Err(Error::missing_arguments(
+                lambda.parameters.len(),
+                arg_slots.len(),
+            ));
+        }
         let mut base: HashMap<_, _> = lambda.captured.iter().cloned().collect();
         for (param, slot) in lambda.parameters.iter().zip(arg_slots) {
             let bound = if lambda.by_reference {
@@ -156,49 +183,47 @@ impl Interpreter {
             };
             base.insert(param.clone(), bound);
         }
-        self.frames = vec![base];
-        let res = self.eval_expression(&lambda.body);
-        self.frames = saved;
-        res
+        let caller_frames = std::mem::replace(&mut self.frames, vec![base]);
+        let result = self.eval_expression(&lambda.body);
+        self.frames = caller_frames;
+        result
     }
 
-    pub fn eval_if(&mut self, if_expression: &If) -> Value {
+    fn eval_if(&mut self, if_expression: &If) -> Result<Value, Error> {
         for cond_and_block in once(&if_expression.the_if).chain(if_expression.else_if.iter()) {
-            if self.eval_expression(&cond_and_block.condition).boolean() == Some(true) {
-                return self
-                    .eval_block(&cond_and_block.then, SeparateScope::Yes)
-                    .unwrap_or(Value::Nil);
+            if self.eval_expression(&cond_and_block.condition)?.boolean() == Some(true) {
+                return self.eval_scoped_block(&cond_and_block.then);
             }
         }
-        if_expression
-            .otherwise
-            .as_ref()
-            .and_then(|otherwise| self.eval_block(otherwise, SeparateScope::Yes))
-            .unwrap_or(Value::Nil)
+        match &if_expression.otherwise {
+            Some(otherwise) => self.eval_scoped_block(otherwise),
+            None => Ok(Value::Nil),
+        }
     }
 
-    pub fn eval_assignment(&mut self, assignment: &Assignment) -> Value {
+    fn eval_assignment(&mut self, assignment: &Assignment) -> Result<Value, Error> {
         let Expression::Identifier(id) = &assignment.lvalue else {
-            panic!("assignment target must be a variable");
+            return Err(Error::invalid_assignment_target());
         };
-        let value = self.eval_expression(&assignment.rvalue);
+        if self.is_constant(id) {
+            return Err(Error::constant_assignment(&id.0));
+        }
+        let value = self.eval_expression(&assignment.rvalue)?;
         self.resolve(id)
-            .unwrap_or_else(|| panic!("assignment to undeclared variable '{}'", id.0))
+            .ok_or_else(|| Error::undeclared_assignment(&id.0))?
             .set(value.clone());
-        value
+        Ok(value)
     }
 
-    pub fn eval_statement(&mut self, statement: &Statement) {
+    fn eval_statement(&mut self, statement: &Statement) -> Result<(), Error> {
         match statement {
             Statement::Declaration(v) => self.eval_declaration(v),
-            Statement::Expression(v) => {
-                self.eval_expression(v);
-            }
+            Statement::Expression(v) => self.eval_expression(v).map(drop),
         }
     }
 
-    pub fn eval_declaration(&mut self, declaration: &Declaration) {
-        let value = self.eval_expression(&declaration.value);
-        self.declare(declaration.name.clone(), value);
+    fn eval_declaration(&mut self, declaration: &Declaration) -> Result<(), Error> {
+        let value = self.eval_expression(&declaration.value)?;
+        self.declare(declaration.name.clone(), value)
     }
 }
