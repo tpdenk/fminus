@@ -14,6 +14,7 @@ members = [
     "crates/parser",
     "crates/interpreter",
     "crates/runtime",
+    "crates/compiler",
 ]
 
 [[bench]]
