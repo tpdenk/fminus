@@ -1,5 +1,3 @@
-// BASELINE (current interpreter, pre-refactor): parse 2000 statements, K=15: min=2.71ms median=2.74ms.
-
 use std::time::{Duration, Instant};
 
 const K: usize = 15;
@@ -10,8 +8,7 @@ fn median(mut samples: Vec<Duration>) -> Duration {
     samples[samples.len() / 2]
 }
 
-fn ident_suffix(mut i: usize) -> String {
-    // identifiers cannot contain digits (grammar: [a-zA-Z_...]), so map to letters.
+fn letters_only_suffix(mut i: usize) -> String {
     let mut s = String::new();
     loop {
         s.insert(0, (b'a' + (i % 26) as u8) as char);
@@ -26,7 +23,7 @@ fn ident_suffix(mut i: usize) -> String {
 fn main() {
     let mut src = String::new();
     for i in 0..STATEMENTS {
-        let name = ident_suffix(i);
+        let name = letters_only_suffix(i);
         src.push_str(&format!("x{name} := {i} + {i};\n"));
     }
 

@@ -1,51 +1,90 @@
-// BASELINE (current interpreter, pre-refactor), K=15:
-//   N=1000: min=7.28ms  median=7.42ms
-//   N=2000: min=16.87ms median=17.19ms
-//   ratio median(2000)/median(1000) = 2.32x
-//
-// POST-REFACTOR (immutable Value + im::Vector, O(1) append), K=15:
-//   N=1000: min=1.46ms median=2.25ms
-//   N=2000: min=2.48ms median=2.57ms
-//   ratio median(2000)/median(1000) = 1.15x (quadratic term eliminated)
-//
-// Program executed (per N), list-rebuild is quadratic on the current interpreter:
-//   acc := [];
-//   1..N each \i -> (acc = acc append i);
-//   acc fold \a, b -> a + b
-
 use std::time::{Duration, Instant};
 
-const K: usize = 15;
+const SAMPLES: usize = 15;
+const STDLIB: &str = include_str!("../fmlib/std.fm");
 
-fn median(mut samples: Vec<Duration>) -> Duration {
-    samples.sort_unstable();
-    samples[samples.len() / 2]
+struct Timing {
+    min: Duration,
+    median: Duration,
 }
 
-fn program(n: usize) -> String {
-    format!(
-        "acc := [];\n1..{n} each \\i -> (acc = acc append i);\nacc fold \\a, b -> a + b\n"
+fn timing(mut samples: Vec<Duration>) -> Timing {
+    samples.sort_unstable();
+    Timing {
+        min: samples[0],
+        median: samples[samples.len() / 2],
+    }
+}
+
+fn list_rebuild_program(n: usize) -> String {
+    format!("acc := [];\n1..{n} each \\i -> (acc = acc append i);\nacc fold \\a, b -> a + b\n")
+}
+
+fn recursion_program(n: usize) -> String {
+    format!("fib := \\n -> if (n < 2) (n) else (fib(n - 1) + fib(n - 2));\nfib({n})\n")
+}
+
+fn total(run: impl Fn(&str) -> Option<fminus::Value>, program: &str) -> Timing {
+    timing(
+        (0..SAMPLES)
+            .map(|_| {
+                let start = Instant::now();
+                let result = run(program);
+                let elapsed = start.elapsed();
+                std::hint::black_box(&result);
+                elapsed
+            })
+            .collect(),
     )
 }
 
-fn bench(n: usize) -> (Duration, Duration) {
-    let src = program(n);
-    let mut samples = Vec::with_capacity(K);
-    for _ in 0..K {
+fn compile_then_run(program: &str) -> (Timing, Timing) {
+    let mut compile_samples = Vec::with_capacity(SAMPLES);
+    let mut run_samples = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
         let start = Instant::now();
-        let result = fminus::interpret_str(&src);
-        samples.push(start.elapsed());
+        let compiled =
+            compiler::compile(&[STDLIB, program]).unwrap_or_else(|error| panic!("{error}"));
+        compile_samples.push(start.elapsed());
+        let start = Instant::now();
+        let result = compiled.run();
+        run_samples.push(start.elapsed());
         std::hint::black_box(&result);
     }
-    let min = samples.iter().copied().min().unwrap();
-    (min, median(samples))
+    (timing(compile_samples), timing(run_samples))
+}
+
+fn report(workload: &str, phase: &str, timing: &Timing) {
+    println!(
+        "execute {workload} {phase}: min={:?} median={:?}",
+        timing.min, timing.median
+    );
+}
+
+fn bench(workload: &str, program: &str) -> (Timing, Timing) {
+    let interpreted = total(fminus::interpret_str, program);
+    let compiled = total(fminus::compile_and_run_str, program);
+    let (compile, run) = compile_then_run(program);
+    report(workload, "interpreted total", &interpreted);
+    report(workload, "compiled total", &compiled);
+    report(workload, "compiled compile", &compile);
+    report(workload, "compiled run", &run);
+    (interpreted, compiled)
+}
+
+fn growth(small: &Timing, large: &Timing) -> f64 {
+    large.median.as_secs_f64() / small.median.as_secs_f64()
 }
 
 fn main() {
-    let (min1, med1) = bench(1000);
-    let (min2, med2) = bench(2000);
-    let ratio = med2.as_secs_f64() / med1.as_secs_f64();
-    println!("execute N=1000, K={K}: min={min1:?} median={med1:?}");
-    println!("execute N=2000, K={K}: min={min2:?} median={med2:?}");
-    println!("ratio median(2000)/median(1000) = {ratio:.2}x");
+    let (interpreted_small, compiled_small) =
+        bench("list_rebuild(500)", &list_rebuild_program(500));
+    let (interpreted_large, compiled_large) =
+        bench("list_rebuild(1000)", &list_rebuild_program(1000));
+    println!(
+        "list_rebuild median(1000)/median(500): interpreted={:.2}x compiled={:.2}x",
+        growth(&interpreted_small, &interpreted_large),
+        growth(&compiled_small, &compiled_large)
+    );
+    bench("fib(22)", &recursion_program(22));
 }

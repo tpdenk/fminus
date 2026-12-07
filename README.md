@@ -59,3 +59,57 @@ x := if (y == 1) (
     2
 );
 ```
+## Running
+- `cargo run -- example.fm` compiles the stdlib and the program to native code in memory, then runs it.
+- `cargo run -- --interpret example.fm` runs the same program with the tree-walking interpreter.
+- Both modes print the same output. A trailing expression prints as `> value`.
+- The program writes no compiled file to disk.
+
+Language rules that both modes share:
+- `source('file.fm')` includes a file whose path is a string literal, relative to the current directory; any other use of `source` fails at run time.
+- A syntax error in an included file stops compiled mode before the program starts, but stops the interpreter only when the call runs.
+- The builtins and the top-level names of the stdlib are constants, so an assignment to one of them fails with `cannot assign to constant`.
+- A lambda call with fewer arguments than parameters fails with `expected at least N arguments, got M`; extra arguments are ignored.
+- Integer overflow fails with `integer overflow` and a zero divisor fails with `division by zero`, in debug and in release builds.
+- Every runtime failure stops the program with an `error:` line, the message and a `backtrace:` list of the active calls.
+
+## Tests
+- `cargo test --workspace` runs every test once per mode. The test names start with `interpreted::` or `compiled::`.
+- `cargo test compiled::` runs one mode.
+- `fmlib/behavior.fm` and `fmlib/selftest.fm` are fminus test scripts. A failed `assert_eq` in a script stops the run with an error, and the Rust test fails.
+- `tests/differential.rs` runs each program in both modes and compares the results.
+
+## Benchmarks
+`cargo bench` runs `benches/parse.rs` and `benches/execute.rs`.
+
+History of the interpreter (15 samples each):
+
+| State | Bench | min | median |
+|---|---|---|---|
+| Interpreter before the immutable-value refactor | list_rebuild(1000) | 7.28 ms | 7.42 ms |
+| Interpreter before the immutable-value refactor | list_rebuild(2000) | 16.87 ms | 17.19 ms |
+| Interpreter after the refactor (`im::Vector`) | list_rebuild(1000) | 1.46 ms | 2.25 ms |
+| Interpreter after the refactor (`im::Vector`) | list_rebuild(2000) | 2.48 ms | 2.57 ms |
+| Parser at the same time | parse 2000 statements | 2.71 ms | 2.74 ms |
+
+The growth factor median(2000)/median(1000) was 2.32x before the refactor and 1.15x after it.
+
+Compiled mode, first measurement (one `cargo bench` run; "total" includes the parse and the stdlib, "compile" and "run" split the compiled total):
+
+| Bench | Phase | min | median |
+|---|---|---|---|
+| list_rebuild(500) | interpreted total | 1.20 ms | 1.58 ms |
+| list_rebuild(500) | compiled total | 15.22 ms | 19.34 ms |
+| list_rebuild(500) | compiled compile | 13.65 ms | 13.72 ms |
+| list_rebuild(500) | compiled run | 105.9 µs | 107.8 µs |
+| list_rebuild(1000) | interpreted total | 1.35 ms | 1.37 ms |
+| list_rebuild(1000) | compiled total | 13.98 ms | 14.13 ms |
+| list_rebuild(1000) | compiled compile | 13.70 ms | 13.86 ms |
+| list_rebuild(1000) | compiled run | 173.2 µs | 178.8 µs |
+| fib(22) | interpreted total | 26.12 ms | 26.70 ms |
+| fib(22) | compiled total | 13.98 ms | 14.10 ms |
+| fib(22) | compiled compile | 13.72 ms | 13.77 ms |
+| fib(22) | compiled run | 180.0 µs | 181.7 µs |
+| parse 2000 statements | parse | 2.79 ms | 2.86 ms |
+
+The growth factor median(1000)/median(500) of list_rebuild was 0.87x interpreted and 0.73x compiled.
