@@ -236,3 +236,20 @@ fn locals_and_program_globals_stay_assignable() {
     let value = run(&["k := 1;", "x := 1; x = 2; x"]).unwrap();
     assert_eq!(value.unwrap().number(), Some(2));
 }
+
+#[test]
+fn constants_cover_every_library_unit() {
+    let error = run(&["f := \\-> (y = 1);", "y := 0;", "f(); y"]).unwrap_err();
+    assert_eq!(error.message, "cannot assign to constant 'y'");
+    assert_eq!(error.trace, ["f"]);
+    let value = run(&[
+        "set := \\ref v -> (v = 2;); g := \\-> set(h);",
+        "h := 1;",
+        "g(); h",
+    ])
+    .unwrap();
+    assert_eq!(value.unwrap().number(), Some(1));
+    let error = run(&["y = 1;", "y := 0;", "0"]).unwrap_err();
+    assert_eq!(error.message, "cannot assign to constant 'y'");
+    assert!(error.trace.is_empty());
+}

@@ -38,35 +38,29 @@ impl Default for Interpreter {
 }
 
 pub fn run(units: &[&str]) -> Result<Option<runtime::Value<Opaque>>, Error> {
+    let units: Vec<SourceFile> = units.iter().map(parser::parse).collect();
+    let Some((program, libraries)) = units.split_last() else {
+        return Ok(None);
+    };
     let mut interpreter = Interpreter::default();
-    let mut result = None;
-    if let Some((program, libraries)) = units.split_last() {
-        for library in libraries {
-            interpreter.eval_library(library)?;
-        }
-        result = interpreter.eval(program)?;
+    interpreter.constants.extend(
+        libraries
+            .iter()
+            .flat_map(|unit| &unit.block.statements)
+            .filter_map(|statement| match statement {
+                Statement::Declaration(declaration) => Some(declaration.name.clone()),
+                Statement::Expression(_) => None,
+            }),
+    );
+    for library in libraries {
+        interpreter.eval_unit(library)?;
     }
-    Ok(result.map(|value| value.detach()))
+    Ok(interpreter.eval_unit(program)?.map(|value| value.detach()))
 }
 
 impl Interpreter {
     pub fn eval(&mut self, content: impl AsRef<str>) -> Result<Option<Value>, Error> {
         self.eval_unit(&parser::parse(content))
-    }
-
-    fn eval_library(&mut self, content: &str) -> Result<Option<Value>, Error> {
-        let unit = parser::parse(content);
-        self.constants
-            .extend(
-                unit.block
-                    .statements
-                    .iter()
-                    .filter_map(|statement| match statement {
-                        Statement::Declaration(declaration) => Some(declaration.name.clone()),
-                        Statement::Expression(_) => None,
-                    }),
-            );
-        self.eval_unit(&unit)
     }
 
     fn eval_unit(&mut self, unit: &SourceFile) -> Result<Option<Value>, Error> {
