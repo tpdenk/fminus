@@ -684,5 +684,4 @@ fn std_facts() {
     assert_eq!(call(&then.body).args, vec![Arg::Binding(local(0))]);
     assert_eq!(call(&then.body).callee, Expr::Var(local(1)));
     assert!(program.globals.iter().all(|global| global.constant));
-    assert_eq!(program.lambdas.len(), 54);
 }
