@@ -1,52 +1,73 @@
-fn eval(src: &str) -> String {
-    format!("{}", fminus::interpret_str(src).expect("expected a value"))
+#![deny(dead_code)]
+
+mod common;
+
+use common::{both_modes, Mode};
+
+both_modes!(chars, echo, join, split, split_fn, split_list, lines, atoi);
+
+fn chars(mode: Mode) {
+    assert_eq!(
+        mode.eval("'abc' then chars"),
+        "[a, b, c]",
+        "chars splits into single-char strings"
+    );
 }
 
-fn number(src: &str) -> i64 {
-    fminus::interpret_str(src)
-        .expect("expected a value")
-        .number()
-        .expect("expected a number")
+fn echo(mode: Mode) {
+    assert_eq!(
+        mode.eval("echo('a', 'b', 'c')"),
+        "a b c",
+        "echo joins with single spaces"
+    );
 }
 
-#[test]
-fn chars() {
-    assert_eq!(eval("'abc' then chars"), "[a, b, c]", "chars splits into single-char strings");
+fn join(mode: Mode) {
+    assert_eq!(
+        mode.eval("l := ['a','b','c']; l join '-'"),
+        "a-b-c",
+        "join with separator"
+    );
+    assert_eq!(
+        mode.eval("l := []; join(l, '-')"),
+        "",
+        "join of empty list is empty string"
+    );
 }
 
-#[test]
-fn echo() {
-    assert_eq!(eval("echo('a', 'b', 'c')"), "a b c", "echo joins with single spaces");
+fn split(mode: Mode) {
+    assert_eq!(
+        mode.eval("'hello world' split ' '"),
+        "[hello, world]",
+        "split on space"
+    );
 }
 
-#[test]
-fn join() {
-    assert_eq!(eval("l := ['a','b','c']; l join '-'"), "a-b-c", "join with separator");
-    assert_eq!(eval("l := []; join(l, '-')"), "", "join of empty list is empty string");
+fn split_fn(mode: Mode) {
+    assert_eq!(
+        mode.eval("'a1b1c' split_fn \\x -> x == '1'"),
+        "[a, b, c]",
+        "split_fn on predicate"
+    );
 }
 
-#[test]
-fn split() {
-    assert_eq!(eval("'hello world' split ' '"), "[hello, world]", "split on space");
+fn split_list(mode: Mode) {
+    assert_eq!(
+        mode.eval("'a1b1c' split_list '1'"),
+        "[a, b, c]",
+        "split_list on separator"
+    );
 }
 
-#[test]
-fn split_fn() {
-    assert_eq!(eval("'a1b1c' split_fn \\x -> x == '1'"), "[a, b, c]", "split_fn on predicate");
+fn lines(mode: Mode) {
+    assert_eq!(
+        mode.eval("s := 'a\nb'; lines(s)"),
+        "[a, b]",
+        "lines splits on newline"
+    );
 }
 
-#[test]
-fn split_list() {
-    assert_eq!(eval("'a1b1c' split_list '1'"), "[a, b, c]", "split_list on separator");
-}
-
-#[test]
-fn lines() {
-    assert_eq!(eval("s := 'a\nb'; lines(s)"), "[a, b]", "lines splits on newline");
-}
-
-#[test]
-fn atoi() {
-    assert_eq!(number("'123' then atoi"), 123, "atoi positive");
-    assert_eq!(number("'-42' then atoi"), -42, "atoi negative");
+fn atoi(mode: Mode) {
+    assert_eq!(mode.number("'123' then atoi"), 123, "atoi positive");
+    assert_eq!(mode.number("'-42' then atoi"), -42, "atoi negative");
 }

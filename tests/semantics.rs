@@ -1,35 +1,45 @@
-fn eval(src: &str) -> String {
-    format!("{}", fminus::interpret_str(src).expect("expected a value"))
-}
+#![deny(dead_code)]
 
-fn number(src: &str) -> i64 {
-    fminus::interpret_str(src)
-        .expect("expected a value")
-        .number()
-        .expect("expected a number")
-}
+mod common;
 
-#[test]
-fn non_ref_leaves_caller_unchanged() {
+use common::{both_modes, Mode};
+
+both_modes!(
+    non_ref_leaves_caller_unchanged,
+    ref_mutates_caller_binding,
+    if_expression_else_if_chain,
+    recursion_late_bound_self_reference,
+);
+
+fn non_ref_leaves_caller_unchanged(mode: Mode) {
     let src = "my_pop := \\l -> l then tail then first; x := [1, 2, 3]; my_pop(x); x";
-    assert_eq!(eval(src), "[1, 2, 3]", "non-ref call must not mutate the caller list");
+    assert_eq!(
+        mode.eval(src),
+        "[1, 2, 3]",
+        "non-ref call must not mutate the caller list"
+    );
 }
 
-#[test]
-fn ref_mutates_caller_binding() {
+fn ref_mutates_caller_binding(mode: Mode) {
     let src = "my_pop_by_ref := \\ref l -> (l = l then tail then last;); x := [1, 2, 3]; my_pop_by_ref(x); x";
-    assert_eq!(eval(src), "[2, 3]", "ref call must mutate the caller binding");
+    assert_eq!(
+        mode.eval(src),
+        "[2, 3]",
+        "ref call must mutate the caller binding"
+    );
 }
 
-#[test]
-fn if_expression_else_if_chain() {
+fn if_expression_else_if_chain(mode: Mode) {
     let g = "g := \\n -> if (n == 0) ('zero') else if (n == 1) ('one') else ('many'); ";
-    assert_eq!(eval(&format!("{g}g(1)")), "one", "g(1) should be one");
-    assert_eq!(eval(&format!("{g}g(5)")), "many", "g(5) should be many");
+    assert_eq!(mode.eval(&format!("{g}g(1)")), "one", "g(1) should be one");
+    assert_eq!(
+        mode.eval(&format!("{g}g(5)")),
+        "many",
+        "g(5) should be many"
+    );
 }
 
-#[test]
-fn recursion_late_bound_self_reference() {
+fn recursion_late_bound_self_reference(mode: Mode) {
     let src = "fac := \\n -> if (n == 0) (1) else (n * fac(n - 1)); fac(5)";
-    assert_eq!(number(src), 120, "fac(5) should be 120");
+    assert_eq!(mode.number(src), 120, "fac(5) should be 120");
 }

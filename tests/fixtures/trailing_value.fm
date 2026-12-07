@@ -1,0 +1,2 @@
+print 'side effect';
+1 + 2

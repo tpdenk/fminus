@@ -1,29 +1,36 @@
-#[test]
-fn test_number() {
-    let res = fminus::interpret_str("1")
+#![deny(dead_code)]
+
+mod common;
+
+use common::{both_modes, Mode};
+
+both_modes!(test_number, test_string, test_bool, test_list);
+
+fn test_number(mode: Mode) {
+    let res = mode
+        .run_str("1")
         .expect("expected something")
         .number()
         .expect("expected a number");
     assert_eq!(res, 1);
 }
 
-#[test]
-fn test_string() {
-    let value = fminus::interpret_str("'hello'").expect("expected something");
+fn test_string(mode: Mode) {
+    let value = mode.run_str("'hello'").expect("expected something");
     assert_eq!(value.string().expect("expected a string"), "hello");
 }
 
-#[test]
-fn test_bool() {
-    let value = fminus::interpret_str("true").expect("expected something");
-    assert_eq!(value.boolean().expect("expected a bool"), true);
+fn test_bool(mode: Mode) {
+    let value = mode.run_str("true").expect("expected something");
+    assert!(value.boolean().expect("expected a bool"));
 
-    let value = fminus::interpret_str("false").expect("expected something");
-    assert_eq!(value.boolean().expect("expected a bool"), false);
+    let value = mode.run_str("false").expect("expected something");
+    assert!(!value.boolean().expect("expected a bool"));
 }
 
-#[test]
-fn test_list() {
-    let value = fminus::interpret_str("[1, '2', [false, true]]").expect("expected something");
+fn test_list(mode: Mode) {
+    let value = mode
+        .run_str("[1, '2', [false, true]]")
+        .expect("expected something");
     assert_eq!(format!("{}", value), "[1, 2, [false, true]]");
 }

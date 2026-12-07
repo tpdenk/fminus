@@ -1,0 +1,3 @@
+sourced_counter = sourced_counter + 1;
+sourced_value := 'from file';
+sourced_counter * 10

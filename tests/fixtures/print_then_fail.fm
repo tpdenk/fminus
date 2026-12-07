@@ -1,0 +1,4 @@
+print 'before';
+fail := \-> error('boom');
+fail();
+print 'after';

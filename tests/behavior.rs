@@ -1,6 +1,11 @@
-/// Runs the fminus behavioral suite. Any failed `assert_eq` inside the script
-/// aborts with a panic, which fails this test.
-#[test]
-fn run_behavior() {
-    let _ = fminus::interpret_file("fmlib/behavior.fm");
+#![deny(dead_code)]
+
+mod common;
+
+use common::{both_modes, Mode};
+
+both_modes!(run_behavior);
+
+fn run_behavior(mode: Mode) {
+    let _ = mode.run_file("fmlib/behavior.fm");
 }

@@ -1,88 +1,96 @@
-fn eval(src: &str) -> String {
-    format!("{}", fminus::interpret_str(src).expect("expected a value"))
+#![deny(dead_code)]
+
+mod common;
+
+use common::{both_modes, Mode};
+
+both_modes!(
+    arithmetic,
+    unary_minus_desugaring,
+    equality,
+    inequality,
+    logical_and,
+    logical_or,
+    logical_not,
+    range_exclusive,
+    range_inclusive,
+    string_concat,
+    comparisons,
+);
+
+fn arithmetic(mode: Mode) {
+    assert_eq!(mode.number("1 + 2"), 3, "1 + 2 should be 3");
+    assert_eq!(mode.number("3 - 1"), 2, "3 - 1 should be 2");
+    assert_eq!(mode.number("2 * 3"), 6, "2 * 3 should be 6");
+    assert_eq!(mode.number("6 / 3"), 2, "6 / 3 should be 2");
 }
 
-fn number(src: &str) -> i64 {
-    fminus::interpret_str(src)
-        .expect("expected a value")
-        .number()
-        .expect("expected a number")
+fn unary_minus_desugaring(mode: Mode) {
+    assert_eq!(mode.number("0 - 1"), -1, "0 - 1 should be -1");
 }
 
-fn boolean(src: &str) -> bool {
-    fminus::interpret_str(src)
-        .expect("expected a value")
-        .boolean()
-        .expect("expected a bool")
+fn equality(mode: Mode) {
+    assert!(mode.boolean("1 == 1"), "1 == 1 should be true");
+    assert!(!mode.boolean("1 == 2"), "1 == 2 should be false");
 }
 
-#[test]
-fn arithmetic() {
-    assert_eq!(number("1 + 2"), 3, "1 + 2 should be 3");
-    assert_eq!(number("3 - 1"), 2, "3 - 1 should be 2");
-    assert_eq!(number("2 * 3"), 6, "2 * 3 should be 6");
-    assert_eq!(number("6 / 3"), 2, "6 / 3 should be 2");
+fn inequality(mode: Mode) {
+    assert!(mode.boolean("1 != 2"), "1 != 2 should be true");
+    assert!(!mode.boolean("1 != 1"), "1 != 1 should be false");
 }
 
-#[test]
-fn unary_minus_desugaring() {
-    assert_eq!(number("0 - 1"), -1, "0 - 1 should be -1");
+fn logical_and(mode: Mode) {
+    assert!(mode.boolean("true && true"), "true && true should be true");
+    assert!(
+        !mode.boolean("true && false"),
+        "true && false should be false"
+    );
 }
 
-#[test]
-fn equality() {
-    assert!(boolean("1 == 1"), "1 == 1 should be true");
-    assert!(!boolean("1 == 2"), "1 == 2 should be false");
+fn logical_or(mode: Mode) {
+    assert!(
+        mode.boolean("true || false"),
+        "true || false should be true"
+    );
+    assert!(
+        !mode.boolean("false || false"),
+        "false || false should be false"
+    );
 }
 
-#[test]
-fn inequality() {
-    assert!(boolean("1 != 2"), "1 != 2 should be true");
-    assert!(!boolean("1 != 1"), "1 != 1 should be false");
+fn logical_not(mode: Mode) {
+    assert!(!mode.boolean("! true"), "! true should be false");
+    assert!(mode.boolean("!(1 == 2)"), "!(1 == 2) should be true");
 }
 
-#[test]
-fn logical_and() {
-    assert!(boolean("true && true"), "true && true should be true");
-    assert!(!boolean("true && false"), "true && false should be false");
+fn range_exclusive(mode: Mode) {
+    assert_eq!(
+        mode.eval("1 .. 5"),
+        "[1, 2, 3, 4]",
+        "1 .. 5 should be [1, 2, 3, 4]"
+    );
 }
 
-#[test]
-fn logical_or() {
-    assert!(boolean("true || false"), "true || false should be true");
-    assert!(!boolean("false || false"), "false || false should be false");
+fn range_inclusive(mode: Mode) {
+    assert_eq!(
+        mode.eval("1 ..= 5"),
+        "[1, 2, 3, 4, 5]",
+        "1 ..= 5 should be [1, 2, 3, 4, 5]"
+    );
 }
 
-#[test]
-fn logical_not() {
-    assert!(!boolean("! true"), "! true should be false");
-    assert!(boolean("!(1 == 2)"), "!(1 == 2) should be true");
+fn string_concat(mode: Mode) {
+    assert_eq!(mode.eval("'a' $ 'b'"), "ab", "'a' $ 'b' should be ab");
 }
 
-#[test]
-fn range_exclusive() {
-    assert_eq!(eval("1 .. 5"), "[1, 2, 3, 4]", "1 .. 5 should be [1, 2, 3, 4]");
-}
-
-#[test]
-fn range_inclusive() {
-    assert_eq!(eval("1 ..= 5"), "[1, 2, 3, 4, 5]", "1 ..= 5 should be [1, 2, 3, 4, 5]");
-}
-
-#[test]
-fn string_concat() {
-    assert_eq!(eval("'a' $ 'b'"), "ab", "'a' $ 'b' should be ab");
-}
-
-#[test]
-fn comparisons() {
-    assert!(boolean("1 < 2"), "1 < 2 should be true");
-    assert!(!boolean("2 < 2"), "2 < 2 should be false");
-    assert!(boolean("3 > 2"), "3 > 2 should be true");
-    assert!(!boolean("2 > 2"), "2 > 2 should be false");
-    assert!(boolean("2 <= 2"), "2 <= 2 should be true");
-    assert!(!boolean("3 <= 2"), "3 <= 2 should be false");
-    assert!(boolean("2 >= 2"), "2 >= 2 should be true");
-    assert!(!boolean("1 >= 2"), "1 >= 2 should be false");
-    assert!(boolean("-1 < 0"), "-1 < 0 should be true");
+fn comparisons(mode: Mode) {
+    assert!(mode.boolean("1 < 2"), "1 < 2 should be true");
+    assert!(!mode.boolean("2 < 2"), "2 < 2 should be false");
+    assert!(mode.boolean("3 > 2"), "3 > 2 should be true");
+    assert!(!mode.boolean("2 > 2"), "2 > 2 should be false");
+    assert!(mode.boolean("2 <= 2"), "2 <= 2 should be true");
+    assert!(!mode.boolean("3 <= 2"), "3 <= 2 should be false");
+    assert!(mode.boolean("2 >= 2"), "2 >= 2 should be true");
+    assert!(!mode.boolean("1 >= 2"), "1 >= 2 should be false");
+    assert!(mode.boolean("-1 < 0"), "-1 < 0 should be true");
 }
