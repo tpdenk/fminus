@@ -166,6 +166,12 @@ remove_last := \ref l -> (
     res
 );
 
+take := \l, n -> (
+    l then enumerate
+        filter (\x -> x(0) < n)
+        map (\x -> x(1))
+);
+
 atoi := \ref s -> (
     if (s == '') (
         error('empty string');
