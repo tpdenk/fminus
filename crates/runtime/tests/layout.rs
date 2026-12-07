@@ -19,14 +19,14 @@ fn sizes() {
     assert_eq!(size_of::<V>(), 16);
     assert_eq!(align_of::<V>(), 8);
     assert_eq!(size_of::<Value<Opaque>>(), 16);
+    assert_eq!(align_of::<Value<Opaque>>(), 8);
     assert_eq!(size_of::<Option<V>>(), 16);
+    assert_eq!(align_of::<Option<V>>(), 8);
     assert_eq!(size_of::<Option<Value<Opaque>>>(), 16);
     assert_eq!(size_of::<Text>(), 8);
     assert_eq!(size_of::<Option<Text>>(), 8);
     assert_eq!(size_of::<Shared<Vector<V>>>(), 8);
     assert_eq!(size_of::<Builtin>(), 8);
-    println!("Result<V, Error> = {}", size_of::<Result<V, Error>>());
-    println!("im_rc::Vector<V> = {}", size_of::<Vector<V>>());
 }
 
 fn bytes(value: &V) -> [u8; 16] {
