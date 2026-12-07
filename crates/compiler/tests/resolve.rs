@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
 use compiler::ir::*;
-use compiler::resolve::{Resolver, UnitKind};
+use compiler::resolve::{resolve as resolve_all, Resolution, UnitKind};
 
 const BUILTINS: [&str; 20] = [
     "append", "builtin", "chars", "each", "echo", "error", "print", "read_file", "search",
     "source", "tail", "+", "-", "*", "/", "$", "==", "..", "<", ">",
 ];
 
-fn resolve_units(units: &[(&str, UnitKind)], files: &[(&str, &str)]) -> Program {
+fn resolution(units: &[(&str, UnitKind)], files: &[(&str, &str)]) -> Resolution {
     let files: HashMap<&str, &str> = files.iter().copied().collect();
     let mut loader = |path: &str| {
         files
@@ -16,11 +16,13 @@ fn resolve_units(units: &[(&str, UnitKind)], files: &[(&str, &str)]) -> Program 
             .map(parser::parse)
             .ok_or_else(|| format!("cannot read '{path}'"))
     };
-    let mut resolver = Resolver::new(&BUILTINS);
-    for (text, kind) in units {
-        resolver.add_unit(&parser::parse(text), *kind, &mut loader);
-    }
-    resolver.into_program()
+    let sources: Vec<_> = units.iter().map(|(text, kind)| (parser::parse(text), *kind)).collect();
+    let units: Vec<_> = sources.iter().map(|(source, kind)| (source, *kind)).collect();
+    resolve_all(&BUILTINS, &units, &mut loader)
+}
+
+fn resolve_units(units: &[(&str, UnitKind)], files: &[(&str, &str)]) -> Program {
+    resolution(units, files).program
 }
 
 fn resolve(text: &str) -> Program {
@@ -553,9 +555,13 @@ fn check(program: &Program) {
         checker.block(&unit.locals, &[], &unit.body);
     }
     for lambda in &program.lambdas {
+        let parameter_kind = if lambda.by_reference { LocalKind::ReferenceParameter } else { LocalKind::ValueParameter };
         for (position, param) in lambda.params.iter().enumerate() {
             assert_eq!(param.0 as usize, position);
-            assert_ne!(lambda.locals[position].kind, LocalKind::Declared);
+            assert_eq!(lambda.locals[position].kind, parameter_kind);
+        }
+        for local in &lambda.locals[lambda.params.len()..] {
+            assert_eq!(local.kind, LocalKind::Declared);
         }
         checker.function(&lambda.locals, &lambda.captures, &lambda.body);
     }
@@ -567,6 +573,43 @@ fn check(program: &Program) {
             assert!(global.is_stable(), "global '{}' at {position}", global.name);
         }
     }
+}
+
+#[test]
+fn roots_name_the_given_units_in_order() {
+    let resolution = resolution(&[("source('a.fm')", UnitKind::Program), ("2", UnitKind::Program)], &[("a.fm", "1")]);
+    assert_eq!(resolution.roots, vec![UnitId(0), UnitId(2)]);
+    assert_eq!(resolution.program.units.len(), 3);
+    assert_eq!(resolution.program.units[1].body.value, Some(Expr::Number(1)));
+}
+
+#[test]
+fn later_library_assignment_target_is_constant_in_an_earlier_library() {
+    let program = resolve_units(
+        &[("f := \\-> (y = 1);", UnitKind::Library), ("y := 0;", UnitKind::Library), ("f(); y", UnitKind::Program)],
+        &[],
+    );
+    check(&program);
+    let y = program.global(global(&program, "y"));
+    assert!(y.constant && !y.assigned);
+    let failure = fail(Failure::ConstantAssignment("y".to_owned()));
+    assert_eq!(lambda_of(&program, "f").body, Expr::Block(Box::new(Block { statements: vec![], value: Some(failure) })));
+}
+
+#[test]
+fn later_library_argument_is_a_value_in_an_earlier_library() {
+    let program = resolve_units(
+        &[
+            ("set := \\ref v -> (v = 2;); g := \\-> set(h);", UnitKind::Library),
+            ("h := 1;", UnitKind::Library),
+            ("g(); h", UnitKind::Program),
+        ],
+        &[],
+    );
+    check(&program);
+    let h = global(&program, "h");
+    assert!(program.global(h).constant && !program.global(h).passed_as_binding);
+    assert_eq!(call(&lambda_of(&program, "g").body).args, vec![Arg::Value(Expr::Var(VarRef::Global(h)))]);
 }
 
 const STD: &str = include_str!("../../../fmlib/std.fm");

@@ -17,7 +17,38 @@ pub enum UnitKind {
     Program,
 }
 
-pub struct Resolver {
+pub struct Resolution {
+    pub program: Program,
+    pub roots: Vec<UnitId>,
+}
+
+// Contract: GlobalId(i) names builtins[i] for every i < builtins.len().
+pub fn resolve(
+    builtins: &[&str],
+    units: &[(&SourceFile, UnitKind)],
+    loader: &mut SourceLoader<'_>,
+) -> Resolution {
+    let mut resolver = Resolver::new(builtins);
+    for (source, kind) in units {
+        if *kind == UnitKind::Library {
+            resolver.mark_constants(source);
+        }
+    }
+    let roots = units
+        .iter()
+        .map(|(source, _)| {
+            let id = resolver.reserve_unit();
+            resolver.resolve_unit(id, source, loader);
+            id
+        })
+        .collect();
+    Resolution {
+        program: resolver.program,
+        roots,
+    }
+}
+
+struct Resolver {
     program: Program,
     global_ids: HashMap<String, GlobalId>,
     builtin_count: u32,
@@ -25,8 +56,7 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    // Contract: GlobalId(i) names builtins[i] for every i < builtins.len().
-    pub fn new(builtins: &[&str]) -> Self {
+    fn new(builtins: &[&str]) -> Self {
         let mut resolver = Self {
             program: Program::default(),
             global_ids: HashMap::new(),
@@ -43,31 +73,13 @@ impl Resolver {
         resolver
     }
 
-    pub fn add_unit(
-        &mut self,
-        source: &SourceFile,
-        kind: UnitKind,
-        loader: &mut SourceLoader<'_>,
-    ) -> UnitId {
-        if kind == UnitKind::Library {
-            for statement in &source.block.statements {
-                if let parser::Statement::Declaration(declaration) = statement {
-                    let global = self.global_id(&declaration.name.0);
-                    self.program.globals[index(global.0)].constant = true;
-                }
+    fn mark_constants(&mut self, source: &SourceFile) {
+        for statement in &source.block.statements {
+            if let parser::Statement::Declaration(declaration) = statement {
+                let global = self.global_id(&declaration.name.0);
+                self.program.globals[index(global.0)].constant = true;
             }
         }
-        let id = self.reserve_unit();
-        self.resolve_unit(id, source, loader);
-        id
-    }
-
-    pub fn program(&self) -> &Program {
-        &self.program
-    }
-
-    pub fn into_program(self) -> Program {
-        self.program
     }
 
     fn reserve_unit(&mut self) -> UnitId {

@@ -178,7 +178,6 @@ impl Program {
         &self.units[id.0 as usize]
     }
 
-    // Contract: the result is final only after the last Resolver::add_unit call of the program.
     pub fn known_global(&self, id: GlobalId) -> Option<KnownGlobal> {
         let global = self.global(id);
         if !global.is_stable() {
