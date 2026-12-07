@@ -238,6 +238,22 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
             .stack_store(I64, operand.payload, slot, offset + RAW_PAYLOAD_OFFSET);
     }
 
+    pub(super) fn load_entry(&mut self, offset: i32) -> Operand {
+        let slot = self.scratch.slot;
+        let tag = self
+            .builder
+            .ins()
+            .stack_load(I64, I64, slot, offset + RAW_TAG_OFFSET);
+        let payload = self
+            .builder
+            .ins()
+            .stack_load(I64, I64, slot, offset + RAW_PAYLOAD_OFFSET);
+        Operand {
+            tag: Tag::Dynamic(tag),
+            payload,
+        }
+    }
+
     fn global_name(&self, global: GlobalId) -> &'p str {
         let program = self.environment.program;
         &program.global(global).name
@@ -255,6 +271,25 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
             .ins()
             .icmp_imm_u(IntCC::Equal, tag, TAG_UNDECLARED as i64);
         self.fail_if(undeclared, Error::variable_not_found(self.global_name(global)));
+    }
+
+    pub(super) fn check_declared(&mut self, var: VarRef) {
+        if let VarRef::Global(global) = var {
+            let cell = self.global_address(global);
+            let tag = self.load(cell, CELL_TAG_OFFSET);
+            self.fail_if_undeclared(tag, global);
+        }
+    }
+
+    pub(super) fn cell_pointer(&mut self, var: VarRef) -> clif::Value {
+        match var {
+            VarRef::Local(local) => match self.storage[local.0 as usize] {
+                Storage::Cell { pointer } => self.builder.use_var(pointer),
+                Storage::Value { .. } => unreachable!("a local passed as binding has a cell"),
+            },
+            VarRef::Capture(_) => unreachable!("a unit body has no captures"),
+            VarRef::Global(global) => self.global_address(global),
+        }
     }
 
     pub(super) fn read(&mut self, var: VarRef) -> Operand {

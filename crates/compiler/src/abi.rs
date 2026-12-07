@@ -17,6 +17,7 @@ pub(crate) const STATUS_OK: u64 = 0;
 pub(crate) const STATUS_ERROR: u64 = 1;
 
 // SAFETY: an implementor is exactly 64 bits wide, and the platform C ABI passes it as one integer word.
+#[allow(clippy::missing_safety_doc)]
 pub(crate) unsafe trait AbiWord {}
 unsafe impl AbiWord for u64 {}
 unsafe impl<T> AbiWord for *const T {}
@@ -79,6 +80,11 @@ pub(crate) fn is_counted(tag: u64) -> bool {
 
 pub(crate) fn cell_at(word: u64) -> *mut VariableCell {
     std::ptr::with_exposed_provenance_mut(word as usize)
+}
+
+pub(crate) unsafe fn retained(raw: RawValue) -> RawValue {
+    let value = ManuallyDrop::new(NativeValue::from_raw(raw));
+    NativeValue::clone(&value).into_raw()
 }
 
 fn closure_layout(capture_count: usize) -> Layout {

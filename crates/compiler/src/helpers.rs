@@ -1,9 +1,13 @@
 use std::any::Any;
+use std::mem::ManuallyDrop;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use runtime::{Error, RawValue};
+use runtime::{Error, RawValue, Value};
 
-use crate::abi::{assert_word, NativeValue, VariableCell, STATUS_ERROR, STATUS_OK};
+use crate::abi::{
+    assert_word, cell_at, retained, NativeValue, VariableCell, STATUS_ERROR, STATUS_OK,
+    TAG_CELL_ARGUMENT,
+};
 use crate::engine::Context;
 
 macro_rules! helpers {
@@ -57,10 +61,77 @@ helpers! {
             .collect();
         list.into_raw().payload
     }
+    // Ownership: Borrows the callee. Consumes the arguments. Writes one owned value to out on success.
+    Call = fn call(context: *const Context, callee_tag: u64, callee_payload: u64, arguments: *mut RawValue, count: u64, out: *mut RawValue, label: u64) -> u64 {
+        let context = &*context;
+        let callee = RawValue { tag: callee_tag, payload: callee_payload };
+        guard(context, || dispatch(context, callee, arguments, count as usize, out, label))
+    }
     // Contract: always returns STATUS_ERROR; native code branches on it.
     Fail = fn fail(context: *const Context, failure: u64) -> u64 {
         let context = &*context;
         guard(context, || Err(context.failure(failure)))
+    }
+}
+
+unsafe fn dispatch(
+    context: &Context,
+    callee: RawValue,
+    arguments: *mut RawValue,
+    count: usize,
+    out: *mut RawValue,
+    label: u64,
+) -> Result<(), Error> {
+    let callee = ManuallyDrop::new(NativeValue::from_raw(callee));
+    match &*callee {
+        Value::Lambda(closure) => {
+            let header = closure.header();
+            if ((*header).code)(context, header, arguments, count as u64, out) != STATUS_OK {
+                return Err(context.take_error().traced(context.label(label)));
+            }
+        }
+        Value::Builtin(builtin) => {
+            read_cells(arguments, count);
+            // SAFETY: each entry is a value entry now, and the suspended native caller does not change the array.
+            let values = NativeValue::slice_from_raw(arguments, count);
+            let result = runtime::call_builtin(&mut &*context, *builtin, values);
+            drop_entries(arguments, count);
+            let value = result
+                .map_err(|error| error.traced(format!("{}<builtin>", context.label(label))))?;
+            out.write(value.into_raw());
+        }
+        Value::List(list) => {
+            if count != 1 {
+                drop_entries(arguments, count);
+                return Err(Error::index_argument_count());
+            }
+            read_cells(arguments, count);
+            let index = NativeValue::from_raw(arguments.read());
+            out.write(runtime::ops::index(list, &index)?.into_raw());
+        }
+        _ => {
+            drop_entries(arguments, count);
+            return Err(Error::not_callable());
+        }
+    }
+    Ok(())
+}
+
+unsafe fn read_cells(entries: *mut RawValue, count: usize) {
+    for index in 0..count {
+        let entry = entries.add(index);
+        if (*entry).tag == TAG_CELL_ARGUMENT {
+            *entry = retained((*cell_at((*entry).payload)).value.get());
+        }
+    }
+}
+
+unsafe fn drop_entries(entries: *mut RawValue, count: usize) {
+    for index in 0..count {
+        let entry = entries.add(index).read();
+        if entry.tag != TAG_CELL_ARGUMENT {
+            drop(NativeValue::from_raw(entry));
+        }
     }
 }
 

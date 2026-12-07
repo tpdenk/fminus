@@ -4,9 +4,11 @@ use std::ptr::NonNull;
 use cranelift_jit::JITModule;
 use cranelift_module::FuncId;
 use runtime::raw::TAG_NIL;
-use runtime::{Builtin, Error, Opaque, RawValue, Value};
+use runtime::{Builtin, Error, Host, Opaque, RawValue, Value};
 
-use crate::abi::{EntryPoint, NativeValue, VariableCell, STATUS_OK, TAG_UNDECLARED};
+use crate::abi::{
+    ClosureRef, EntryPoint, NativeValue, VariableCell, STATUS_OK, TAG_UNDECLARED,
+};
 use crate::ir::{Program, UnitId};
 use crate::jit::Jit;
 use crate::lower::{self, Environment, Tables};
@@ -28,6 +30,7 @@ pub(crate) struct Context {
     globals: Vec<*mut VariableCell>,
     // Invariant: native code embeds these payload words; the engine owns one reference each until release_values.
     constants: Vec<RawValue>,
+    labels: Vec<String>,
     failures: Vec<Error>,
     units: Vec<UnitEntry>,
 }
@@ -51,6 +54,7 @@ impl Context {
             error: RefCell::new(None),
             globals,
             constants: Vec::new(),
+            labels: Vec::new(),
             failures: Vec::new(),
             units: Vec::new(),
         }
@@ -69,6 +73,45 @@ impl Context {
 
     pub(crate) fn failure(&self, failure: u64) -> Error {
         self.failures[failure as usize].clone()
+    }
+
+    pub(crate) fn label(&self, label: u64) -> &str {
+        &self.labels[label as usize]
+    }
+
+    pub(crate) fn call_closure(
+        &self,
+        closure: &ClosureRef,
+        arguments: &[NativeValue],
+    ) -> Result<NativeValue, Error> {
+        let mut inline = [NIL; 4];
+        let mut spilled = Vec::new();
+        let buffer: &mut [RawValue] = if arguments.len() <= inline.len() {
+            &mut inline[..arguments.len()]
+        } else {
+            spilled.resize(arguments.len(), NIL);
+            &mut spilled
+        };
+        for (entry, argument) in buffer.iter_mut().zip(arguments) {
+            *entry = argument.clone().into_raw();
+        }
+        let header = closure.header();
+        let mut out = NIL;
+        // SAFETY: the entry is finalized code with the EntryPoint ABI, and the engine keeps the code mapped.
+        let status = unsafe {
+            ((*header).code)(
+                self,
+                header,
+                buffer.as_mut_ptr(),
+                arguments.len() as u64,
+                &mut out,
+            )
+        };
+        if status == STATUS_OK {
+            Ok(unsafe { NativeValue::from_raw(out) })
+        } else {
+            Err(self.take_error())
+        }
     }
 
     pub(crate) fn run_unit(&self, unit: UnitId) -> Result<NativeValue, Error> {
@@ -104,6 +147,7 @@ impl Context {
             &unit_functions,
         );
         self.constants = tables.constants;
+        self.labels = tables.labels;
         self.failures = tables.failures;
         defined?;
         jit.finalize()?;
@@ -131,6 +175,25 @@ impl Context {
         }
         for raw in self.constants.drain(..) {
             drop(unsafe { NativeValue::from_raw(raw) });
+        }
+    }
+}
+
+impl Host for &Context {
+    type Lambda = ClosureRef;
+
+    fn call(
+        &mut self,
+        callee: &NativeValue,
+        arguments: &[NativeValue],
+    ) -> Result<NativeValue, Error> {
+        match callee {
+            Value::Lambda(closure) => self
+                .call_closure(closure, arguments)
+                .map_err(|error| error.traced("<each>")),
+            Value::Builtin(builtin) => runtime::call_builtin(self, *builtin, arguments)
+                .map_err(|error| error.traced("<each><builtin>")),
+            _ => Err(Error::not_callable()),
         }
     }
 }

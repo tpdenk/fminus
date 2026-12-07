@@ -1,3 +1,4 @@
+mod calls;
 mod values;
 
 use std::collections::HashMap;
@@ -22,13 +23,25 @@ use values::{Operand, Scratch, Storage, Tag};
 #[derive(Default)]
 pub(crate) struct Tables {
     pub(crate) constants: Vec<RawValue>,
+    pub(crate) labels: Vec<String>,
     pub(crate) failures: Vec<Error>,
+    label_ids: HashMap<String, u64>,
     failure_ids: HashMap<String, u64>,
     text_payloads: HashMap<String, u64>,
     empty_list: Option<u64>,
 }
 
 impl Tables {
+    fn label(&mut self, label: &str) -> u64 {
+        if let Some(&id) = self.label_ids.get(label) {
+            return id;
+        }
+        let id = self.labels.len() as u64;
+        self.label_ids.insert(label.to_owned(), id);
+        self.labels.push(label.to_owned());
+        id
+    }
+
     fn failure(&mut self, error: Error) -> u64 {
         if let Some(&id) = self.failure_ids.get(&error.message) {
             return id;
@@ -206,7 +219,7 @@ impl<'l, 'p, 'j> FunctionLowering<'l, 'p, 'j> {
                 self.fail_now(failure_error(failure));
                 self.nil()
             }
-            Expr::Call(_) => self.unsupported("call"),
+            Expr::Call(call) => self.call(call),
             Expr::Lambda(_) => self.unsupported("lambda"),
             Expr::Include(_) => self.unsupported("include"),
         }

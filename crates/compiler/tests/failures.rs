@@ -26,3 +26,64 @@ fn static_failures_happen_at_their_execution_point() {
     );
     assert_eq!(bare("if (false) (1 = 2) else (3)").unwrap().unwrap().number(), Some(3));
 }
+
+#[test]
+fn call_failures() {
+    assert_failure(bare("x := 5; x(1)"), "expected function or lambda", &[]);
+    assert_failure(
+        bare("l := [1, 2, 3]; l(9)"),
+        "index out of bounds: the len is 3 but the index is 9",
+        &[],
+    );
+    assert_failure(
+        bare("l := [1, 2, 3]; l(0 - 1)"),
+        "index must be positive, got -1",
+        &[],
+    );
+    assert_failure(bare("l := [1]; l('a')"), "index must be a number", &[]);
+    assert_failure(
+        bare("l := [1]; l(1, 2)"),
+        "expected exactly one argument to list indexing",
+        &[],
+    );
+    assert_failure(
+        bare("l := [1]; l(missing, 2)"),
+        "expected exactly one argument to list indexing",
+        &[],
+    );
+    assert_failure(
+        bare("l := [1]; l()"),
+        "expected exactly one argument to list indexing",
+        &[],
+    );
+}
+
+#[test]
+fn builtin_failures_carry_the_builtin_label() {
+    assert_failure(bare("1 + 'a'"), "expected numbers", &["+<builtin>"]);
+    assert_failure(bare("append([1])"), "expected 2 arguments, got 1", &["append<builtin>"]);
+    assert_failure(bare("[1] each error"), "1", &["<each><builtin>", "each<builtin>"]);
+    assert_failure(bare("[1] each 5"), "expected function or lambda", &["each<builtin>"]);
+    assert_failure(bare("[1] each [2]"), "expected function or lambda", &["each<builtin>"]);
+    assert_failure(bare("f := error; f('boom')"), "boom", &["f<builtin>"]);
+}
+
+#[test]
+fn arithmetic_failures() {
+    assert_failure(bare("9223372036854775807 + 1"), "integer overflow", &["+<builtin>"]);
+    assert_failure(bare("1 / 0"), "division by zero", &["/<builtin>"]);
+    assert_failure(
+        bare("(0 - 9223372036854775807 - 1) / (0 - 1)"),
+        "integer overflow",
+        &["/<builtin>"],
+    );
+}
+
+#[test]
+fn dynamic_source_reaches_the_builtin() {
+    let dynamic = "source needs a string literal path at the call site";
+    assert_failure(bare("p := 'x.fm'; source(p)"), dynamic, &["source<builtin>"]);
+    assert_failure(bare("load := source; load('x.fm')"), dynamic, &["load<builtin>"]);
+    assert_failure(bare("source(1)"), dynamic, &["source<builtin>"]);
+    assert_failure(bare("source('a', 'b')"), dynamic, &["source<builtin>"]);
+}

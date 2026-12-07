@@ -63,10 +63,11 @@ impl Jit {
             .map(|helper| {
                 let signature =
                     word_signature(&module, helper.parameter_count(), helper.returns_word());
-                module.declare_function(helper.symbol(), Linkage::Import, &signature)
+                module
+                    .declare_function(helper.symbol(), Linkage::Import, &signature)
+                    .map_err(internal)
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
+            .collect::<Result<Vec<_>, _>>()?;
         let entry_signature = word_signature(&module, 5, true);
         Ok(Jit {
             module,
