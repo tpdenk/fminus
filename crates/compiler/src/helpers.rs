@@ -97,6 +97,10 @@ helpers! {
     FailArity = fn fail_arity(context: *const Context, parameters: u64, arguments: u64) -> u64 {
         guard(&*context, || Err(Error::missing_arguments(parameters as usize, arguments as usize)))
     }
+    // Ownership: None.
+    TracePush = fn trace_push(context: *const Context, label: u64) {
+        (*context).push_label(label);
+    }
 }
 
 unsafe fn dispatch(

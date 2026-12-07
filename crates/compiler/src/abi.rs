@@ -64,6 +64,7 @@ pub(crate) const CELL_TAG_OFFSET: i32 =
     (offset_of!(VariableCell, value) + offset_of!(RawValue, tag)) as i32;
 pub(crate) const CELL_PAYLOAD_OFFSET: i32 =
     (offset_of!(VariableCell, value) + offset_of!(RawValue, payload)) as i32;
+pub(crate) const CLOSURE_CODE_OFFSET: i32 = offset_of!(ClosureHeader, code) as i32;
 pub(crate) const CLOSURE_CAPTURES_OFFSET: i32 = size_of::<ClosureHeader>() as i32;
 
 const _: () = assert!(size_of::<usize>() == 8 && size_of::<EntryPoint>() == 8);

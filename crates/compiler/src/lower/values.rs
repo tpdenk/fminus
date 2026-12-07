@@ -216,11 +216,37 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
     }
 
     fn drop_value(&mut self, tag: clif::Value, payload: clif::Value) {
-        self.call_void(Helper::ValueDrop, &[tag, payload]);
+        self.decrement(payload, |this| {
+            this.call_void(Helper::ValueDrop, &[tag, payload])
+        });
     }
 
     pub(super) fn release_cell(&mut self, pointer: clif::Value) {
-        self.call_void(Helper::CellRelease, &[pointer]);
+        self.decrement(pointer, |this| {
+            this.call_void(Helper::CellRelease, &[pointer])
+        });
+    }
+
+    fn decrement(&mut self, address: clif::Value, last: impl FnOnce(&mut Self)) {
+        let references = self.load(address, REFERENCES_OFFSET);
+        let shared =
+            self.builder
+                .ins()
+                .icmp_imm_u(IntCC::UnsignedGreaterThan, references, 1);
+        let decrement = self.builder.create_block();
+        let release = self.builder.create_block();
+        let next = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(shared, decrement, &[], release, &[]);
+        self.switch_sealed(decrement);
+        let references = self.builder.ins().iadd_imm_s(references, -1);
+        self.store(references, address, REFERENCES_OFFSET);
+        self.builder.ins().jump(next, &[]);
+        self.switch_sealed(release);
+        last(self);
+        self.builder.ins().jump(next, &[]);
+        self.switch_sealed(next);
     }
 
     pub(super) fn scratch_address(&mut self, offset: i32) -> clif::Value {

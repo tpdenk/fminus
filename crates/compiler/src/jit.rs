@@ -1,5 +1,5 @@
 use cranelift_codegen::ir::types::I64;
-use cranelift_codegen::ir::{AbiParam, FuncRef, Function, Signature};
+use cranelift_codegen::ir::{AbiParam, FuncRef, Function, SigRef, Signature};
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
@@ -20,7 +20,9 @@ pub(crate) struct Jit {
 pub(crate) struct Imports<'a> {
     module: &'a mut JITModule,
     helper_ids: &'a [FuncId],
+    entry_signature: &'a Signature,
     helper_refs: Vec<Option<FuncRef>>,
+    entry_signature_ref: Option<SigRef>,
 }
 
 fn internal(error: ModuleError) -> Error {
@@ -94,7 +96,9 @@ impl Jit {
         let mut imports = Imports {
             module: &mut self.module,
             helper_ids: &self.helpers,
+            entry_signature: &self.entry_signature,
             helper_refs: vec![None; Helper::ALL.len()],
+            entry_signature_ref: None,
         };
         build(
             &mut imports,
@@ -131,6 +135,12 @@ impl Imports<'_> {
             .declare_func_in_func(self.helper_ids[index], function);
         self.helper_refs[index] = Some(reference);
         reference
+    }
+
+    pub(crate) fn entry_signature(&mut self, function: &mut Function) -> SigRef {
+        *self
+            .entry_signature_ref
+            .get_or_insert_with(|| function.import_signature(self.entry_signature.clone()))
     }
 
     pub(crate) fn target_config(&self) -> TargetFrontendConfig {

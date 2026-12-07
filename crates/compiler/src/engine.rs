@@ -86,6 +86,12 @@ impl Context {
         &self.labels[label as usize]
     }
 
+    pub(crate) fn push_label(&self, label: u64) {
+        if let Some(error) = self.error.borrow_mut().as_mut() {
+            error.trace.push(self.labels[label as usize].clone());
+        }
+    }
+
     pub(crate) fn lambda(&self, lambda: u64) -> &LambdaEntry {
         &self.lambdas[lambda as usize]
     }
