@@ -27,3 +27,6 @@ harness = false
 
 [dev-dependencies]
 parser = { path = "crates/parser" }
+
+[profile.dev.package."*"]
+opt-level = 3
