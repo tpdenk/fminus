@@ -4,8 +4,8 @@ use cranelift_codegen::ir::{
     self as clif, Function, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind,
 };
 use cranelift_frontend::{FunctionBuilder, Variable};
-use runtime::raw::TAG_NIL;
-use runtime::Error;
+use runtime::raw::{TAG_BUILTIN, TAG_NIL};
+use runtime::{Builtin, Error};
 
 use super::FunctionLowering;
 use crate::abi::{
@@ -13,7 +13,7 @@ use crate::abi::{
     RAW_TAG_OFFSET, REFERENCES_OFFSET, TAG_UNDECLARED,
 };
 use crate::helpers::Helper;
-use crate::ir::{Expr, GlobalId, Local, LocalId, VarRef};
+use crate::ir::{Expr, GlobalId, KnownGlobal, Local, LocalId, VarRef};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tag {
@@ -229,10 +229,10 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
 
     fn decrement(&mut self, address: clif::Value, last: impl FnOnce(&mut Self)) {
         let references = self.load(address, REFERENCES_OFFSET);
-        let shared =
-            self.builder
-                .ins()
-                .icmp_imm_u(IntCC::UnsignedGreaterThan, references, 1);
+        let shared = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThan, references, 1);
         let decrement = self.builder.create_block();
         let release = self.builder.create_block();
         let next = self.builder.create_block();
@@ -250,7 +250,9 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
     }
 
     pub(super) fn scratch_address(&mut self, offset: i32) -> clif::Value {
-        self.builder.ins().stack_addr(I64, self.scratch.slot, offset)
+        self.builder
+            .ins()
+            .stack_addr(I64, self.scratch.slot, offset)
     }
 
     pub(super) fn store_entry(&mut self, offset: i32, operand: Operand) {
@@ -296,7 +298,10 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
             .builder
             .ins()
             .icmp_imm_u(IntCC::Equal, tag, TAG_UNDECLARED as i64);
-        self.fail_if(undeclared, Error::variable_not_found(self.global_name(global)));
+        self.fail_if(
+            undeclared,
+            Error::variable_not_found(self.global_name(global)),
+        );
     }
 
     pub(super) fn check_declared(&mut self, var: VarRef) {
@@ -343,6 +348,13 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
                     payload: self.load_capture(index as usize, RAW_PAYLOAD_OFFSET),
                 },
             },
+            VarRef::Global(global)
+                if self.environment.program.known_global(global)
+                    == Some(KnownGlobal::Builtin(global)) =>
+            {
+                let id = self.word(Builtin::ALL[global.0 as usize].id() as i64);
+                Operand::known(TAG_BUILTIN, id)
+            }
             VarRef::Global(global) => {
                 let cell = self.global_address(global);
                 let tag = self.load(cell, CELL_TAG_OFFSET);

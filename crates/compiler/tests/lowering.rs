@@ -43,7 +43,10 @@ fn if_takes_only_exactly_true() {
         ("if (1) (1) else (2)", "2"),
         ("x := if (false) (1); x", "nil"),
         ("if ('s') (1) else (2)", "2"),
-        ("c := false; if (c) ('a') else if (true) ('b') else ('c')", "b"),
+        (
+            "c := false; if (c) ('a') else if (true) ('b') else ('c')",
+            "b",
+        ),
     ]);
 }
 
@@ -211,7 +214,10 @@ fn constants_span_every_library_unit() {
         "1"
     );
     assert_eq!(
-        shown(compiler::run(&["k := 1;", "f := \\ref v -> (v = 2;); f(k); k"])),
+        shown(compiler::run(&[
+            "k := 1;",
+            "f := \\ref v -> (v = 2;); f(k); k"
+        ])),
         "1"
     );
     assert_eq!(shown(compiler::run(&["k := 1;", "x := 1; x = 2; x"])), "2");
@@ -253,5 +259,31 @@ fn with_the_standard_library() {
         ("7 mod 3", "1"),
         ("l := [1, 2, 3]; l push_back 4", "[1, 2, 3, 4]"),
         ("[1, 2, 3, 4] take 2", "[1, 2]"),
+    ]);
+}
+
+#[test]
+fn inline_operators_match_the_runtime() {
+    assert_values(&[
+        ("9223372036854775807 + 0", "9223372036854775807"),
+        ("(0 - 9223372036854775807 - 1) / 1", "-9223372036854775808"),
+        ("3037000500 * 3037000499", "9223372033963249500"),
+        ("1 == true", "false"),
+        ("[1] == [1]", "true"),
+        ("true == true", "true"),
+        ("'a' == 'b'", "false"),
+        ("f := \\-> 0; f == f", "false"),
+        (
+            "x := 7; y := 0 - 2; [x + y, x - y, x * y, x / y, x < y, x > y, x == y]",
+            "[5, 9, -14, -3, false, true, false]",
+        ),
+        ("x := 7; [x / (0 - 1), (0 - x) / 2, x / x]", "[-7, -3, 1]"),
+        (
+            "(a := 2; b := 3; c := a; [a == c, a == b, a < b, (a = 5) > b])",
+            "[true, false, true, true]",
+        ),
+        ("x := true; y := false; [x == y, x == x]", "[false, true]"),
+        ("x := 'p'; y := 'p'; x == y", "true"),
+        ("push := append; push([1], 2)", "[1, 2]"),
     ]);
 }

@@ -40,7 +40,11 @@ fn word_signature(module: &JITModule, parameters: usize, returns_word: bool) -> 
 
 impl Jit {
     pub(crate) fn new() -> Result<Jit, Error> {
-        let verifier = if cfg!(debug_assertions) { "true" } else { "false" };
+        let verifier = if cfg!(debug_assertions) {
+            "true"
+        } else {
+            "false"
+        };
         let mut builder = JITBuilder::with_flags(
             &[
                 ("opt_level", "speed"),

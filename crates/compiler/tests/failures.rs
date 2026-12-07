@@ -5,10 +5,22 @@ use common::{assert_failure, bare, failure};
 #[test]
 fn variable_failures() {
     assert_failure(bare("x"), "variable 'x' not found", &[]);
-    assert_failure(bare("x := 1; x := 2;"), "variable 'x' already declared", &[]);
-    assert_failure(bare("append := 1;"), "variable 'append' already declared", &[]);
+    assert_failure(
+        bare("x := 1; x := 2;"),
+        "variable 'x' already declared",
+        &[],
+    );
+    assert_failure(
+        bare("append := 1;"),
+        "variable 'append' already declared",
+        &[],
+    );
     assert_failure(bare("x = 1"), "assignment to undeclared variable 'x'", &[]);
-    assert_failure(bare("(a := 1; a := 2; a)"), "variable 'a' already declared", &[]);
+    assert_failure(
+        bare("(a := 1; a := 2; a)"),
+        "variable 'a' already declared",
+        &[],
+    );
 }
 
 #[test]
@@ -24,7 +36,13 @@ fn static_failures_happen_at_their_execution_point() {
         "number literal out of range for i64",
         &[],
     );
-    assert_eq!(bare("if (false) (1 = 2) else (3)").unwrap().unwrap().number(), Some(3));
+    assert_eq!(
+        bare("if (false) (1 = 2) else (3)")
+            .unwrap()
+            .unwrap()
+            .number(),
+        Some(3)
+    );
 }
 
 #[test]
@@ -61,16 +79,36 @@ fn call_failures() {
 #[test]
 fn builtin_failures_carry_the_builtin_label() {
     assert_failure(bare("1 + 'a'"), "expected numbers", &["+<builtin>"]);
-    assert_failure(bare("append([1])"), "expected 2 arguments, got 1", &["append<builtin>"]);
-    assert_failure(bare("[1] each error"), "1", &["<each><builtin>", "each<builtin>"]);
-    assert_failure(bare("[1] each 5"), "expected function or lambda", &["each<builtin>"]);
-    assert_failure(bare("[1] each [2]"), "expected function or lambda", &["each<builtin>"]);
+    assert_failure(
+        bare("append([1])"),
+        "expected 2 arguments, got 1",
+        &["append<builtin>"],
+    );
+    assert_failure(
+        bare("[1] each error"),
+        "1",
+        &["<each><builtin>", "each<builtin>"],
+    );
+    assert_failure(
+        bare("[1] each 5"),
+        "expected function or lambda",
+        &["each<builtin>"],
+    );
+    assert_failure(
+        bare("[1] each [2]"),
+        "expected function or lambda",
+        &["each<builtin>"],
+    );
     assert_failure(bare("f := error; f('boom')"), "boom", &["f<builtin>"]);
 }
 
 #[test]
 fn arithmetic_failures() {
-    assert_failure(bare("9223372036854775807 + 1"), "integer overflow", &["+<builtin>"]);
+    assert_failure(
+        bare("9223372036854775807 + 1"),
+        "integer overflow",
+        &["+<builtin>"],
+    );
     assert_failure(bare("1 / 0"), "division by zero", &["/<builtin>"]);
     assert_failure(
         bare("(0 - 9223372036854775807 - 1) / (0 - 1)"),
@@ -82,8 +120,16 @@ fn arithmetic_failures() {
 #[test]
 fn dynamic_source_reaches_the_builtin() {
     let dynamic = "source needs a string literal path at the call site";
-    assert_failure(bare("p := 'x.fm'; source(p)"), dynamic, &["source<builtin>"]);
-    assert_failure(bare("load := source; load('x.fm')"), dynamic, &["load<builtin>"]);
+    assert_failure(
+        bare("p := 'x.fm'; source(p)"),
+        dynamic,
+        &["source<builtin>"],
+    );
+    assert_failure(
+        bare("load := source; load('x.fm')"),
+        dynamic,
+        &["load<builtin>"],
+    );
     assert_failure(bare("source(1)"), dynamic, &["source<builtin>"]);
     assert_failure(bare("source('a', 'b')"), dynamic, &["source<builtin>"]);
 }
@@ -180,4 +226,30 @@ fn a_failed_run_leaves_the_thread_usable() {
         &["error<builtin>"],
     );
     assert_eq!(bare("1 + 1").unwrap().unwrap().number(), Some(2));
+}
+
+#[test]
+fn inline_operator_failures_come_from_the_runtime() {
+    assert_failure(bare("'a' < 1"), "expected numbers", &["<<builtin>"]);
+    assert_failure(
+        bare("3037000500 * 3037000500"),
+        "integer overflow",
+        &["*<builtin>"],
+    );
+    assert_failure(
+        bare("(0 - 9223372036854775807) - 2"),
+        "integer overflow",
+        &["-<builtin>"],
+    );
+    assert_failure(bare("x := 0; 1 / x"), "division by zero", &["/<builtin>"]);
+    assert_failure(
+        bare("x := 1; x + missing"),
+        "variable 'missing' not found",
+        &[],
+    );
+    assert_failure(
+        bare("push := append; push(missing, 1)"),
+        "variable 'missing' not found",
+        &[],
+    );
 }

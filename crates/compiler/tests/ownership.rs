@@ -148,5 +148,8 @@ fn failing_program() {
     for _ in 0..5 {
         assert!(compiler::run(&units).is_err());
     }
-    assert_eq!(compiler::run(&["1 + 1"]).unwrap().unwrap().number(), Some(2));
+    assert_eq!(
+        compiler::run(&["1 + 1"]).unwrap().unwrap().number(),
+        Some(2)
+    );
 }

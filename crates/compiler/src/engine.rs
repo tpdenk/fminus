@@ -6,9 +6,7 @@ use cranelift_module::FuncId;
 use runtime::raw::TAG_NIL;
 use runtime::{Builtin, Error, Host, Opaque, RawValue, Value};
 
-use crate::abi::{
-    ClosureRef, EntryPoint, NativeValue, VariableCell, STATUS_OK, TAG_UNDECLARED,
-};
+use crate::abi::{ClosureRef, EntryPoint, NativeValue, VariableCell, STATUS_OK, TAG_UNDECLARED};
 use crate::ir::{Program, UnitId};
 use crate::jit::Jit;
 use crate::lower::{self, Environment, Tables};

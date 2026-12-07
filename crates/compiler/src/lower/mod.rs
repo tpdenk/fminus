@@ -481,11 +481,11 @@ impl<'l, 'p, 'j> FunctionLowering<'l, 'p, 'j> {
 
     fn is_true(&mut self, operand: Operand) -> clif::Value {
         match operand.tag {
-            Tag::Known(TAG_BOOLEAN) => self.builder.ins().icmp_imm_u(
-                IntCC::Equal,
-                operand.payload,
-                TRUE_WORD as i64,
-            ),
+            Tag::Known(TAG_BOOLEAN) => {
+                self.builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, operand.payload, TRUE_WORD as i64)
+            }
             Tag::Known(_) => self.builder.ins().iconst(I8, 0),
             Tag::Dynamic(tag) => {
                 let boolean = self

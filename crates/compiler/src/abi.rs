@@ -69,8 +69,7 @@ pub(crate) const CLOSURE_CAPTURES_OFFSET: i32 = size_of::<ClosureHeader>() as i3
 
 const _: () = assert!(size_of::<usize>() == 8 && size_of::<EntryPoint>() == 8);
 const _: () = assert!(RAW_SIZE == 16 && RAW_TAG_OFFSET == 0 && RAW_PAYLOAD_OFFSET == 8);
-const _: () =
-    assert!(offset_of!(VariableCell, references) == runtime::raw::REFERENCE_COUNT_OFFSET);
+const _: () = assert!(offset_of!(VariableCell, references) == runtime::raw::REFERENCE_COUNT_OFFSET);
 const _: () =
     assert!(offset_of!(ClosureHeader, references) == runtime::raw::REFERENCE_COUNT_OFFSET);
 const _: () = assert!(CLOSURE_CAPTURES_OFFSET == 24 && TAG_BUILTIN < 16 && COUNTED_TAGS == 0x58);

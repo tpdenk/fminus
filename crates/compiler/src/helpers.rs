@@ -5,8 +5,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use runtime::{Error, LambdaWord, RawValue, Value};
 
 use crate::abi::{
-    assert_word, cell_at, retained, ClosureRef, NativeValue, VariableCell, STATUS_ERROR,
-    STATUS_OK, TAG_CELL_ARGUMENT,
+    assert_word, cell_at, retained, ClosureRef, NativeValue, VariableCell, STATUS_ERROR, STATUS_OK,
+    TAG_CELL_ARGUMENT,
 };
 use crate::engine::Context;
 use crate::ir::{UnitId, INCLUDE_TRACE_LABEL};
@@ -201,7 +201,11 @@ mod tests {
         let status = guard(&context, || panic!("broken helper"));
         assert_eq!(status, STATUS_ERROR);
         let error = context.take_error();
-        assert!(error.message.starts_with("internal error:"), "{}", error.message);
+        assert!(
+            error.message.starts_with("internal error:"),
+            "{}",
+            error.message
+        );
         assert_eq!(error.message, "internal error: broken helper");
     }
 }
