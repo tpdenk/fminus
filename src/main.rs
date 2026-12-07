@@ -4,27 +4,24 @@ use clap::Parser;
 use clap_derive::Parser;
 
 #[derive(Parser)]
-pub struct Args {
+struct Args {
     #[arg(index = 1)]
-    pub file: PathBuf,
+    file: PathBuf,
     #[arg(
         long,
-        help = "Interpret the file rather than compiling and running it. This is slower, but more likely to be correct."
+        help = "Run the file with the tree-walking interpreter instead of compiling it to native code"
     )]
-    pub interpret: bool,
+    interpret: bool,
 }
 
 fn main() {
     let args = Args::parse();
-
-    let file = &args.file;
-
-    let res = if args.interpret {
-        fminus::interpret_file(file)
+    let result = if args.interpret {
+        fminus::interpret_file(&args.file)
     } else {
-        fminus::compile_and_run_file(file)
+        fminus::compile_and_run_file(&args.file)
     };
-    if let Some(res) = res {
-        println!("> {}", res);
+    if let Some(value) = result {
+        println!("> {value}");
     }
 }

@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 clap = "4.4.11"
 clap_derive = "4.4.7"
+compiler = { path = "crates/compiler" }
 interpreter = { path = "crates/interpreter" }
 runtime = { path = "crates/runtime" }
 

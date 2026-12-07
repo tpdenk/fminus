@@ -6,18 +6,27 @@ pub type Value = runtime::Value<runtime::Opaque>;
 
 const STDLIB: &str = include_str!("../fmlib/std.fm");
 
-pub fn compile_and_run_file(file: impl AsRef<Path>) -> Option<Value> {
-    todo!("compile and run '{}'", file.as_ref().display())
+pub fn interpret_str(program: &str) -> Option<Value> {
+    value_or_panic(interpreter::run(&[STDLIB, program]))
 }
 
 pub fn interpret_file(file: impl AsRef<Path>) -> Option<Value> {
-    let path = file.as_ref();
-    match std::fs::read_to_string(path) {
-        Ok(program) => interpret_str(&program),
-        Err(cause) => panic!("{}", Error::unreadable_file(path.display(), &cause)),
-    }
+    interpret_str(&read_program(file.as_ref()))
 }
 
-pub fn interpret_str(program: &str) -> Option<Value> {
-    interpreter::run(&[STDLIB, program]).unwrap_or_else(|error| panic!("{error}"))
+pub fn compile_and_run_str(program: &str) -> Option<Value> {
+    value_or_panic(compiler::run(&[STDLIB, program]))
+}
+
+pub fn compile_and_run_file(file: impl AsRef<Path>) -> Option<Value> {
+    compile_and_run_str(&read_program(file.as_ref()))
+}
+
+fn read_program(file: &Path) -> String {
+    std::fs::read_to_string(file)
+        .unwrap_or_else(|cause| panic!("{}", Error::unreadable_file(file.display(), &cause)))
+}
+
+fn value_or_panic(outcome: Result<Option<Value>, Error>) -> Option<Value> {
+    outcome.unwrap_or_else(|error| panic!("{error}"))
 }
