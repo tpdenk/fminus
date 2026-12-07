@@ -287,3 +287,16 @@ fn inline_operators_match_the_runtime() {
         ("push := append; push([1], 2)", "[1, 2]"),
     ]);
 }
+
+#[test]
+fn known_lambdas_are_called_directly() {
+    assert_values(&[
+        ("g := \\a -> a; g(1)", "1"),
+        ("g := \\a, b -> [b, a]; g(1, 2, 3)", "[2, 1]"),
+        (
+            "even := \\n -> if (n == 0) (true) else (odd(n - 1)); odd := \\n -> if (n == 0) (false) else (even(n - 1)); even(10)",
+            "true",
+        ),
+        ("set := \\ref v -> (v = 3); x := 1; set(x); x", "3"),
+    ]);
+}

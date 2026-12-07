@@ -7,6 +7,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::{I64, I8};
 use cranelift_codegen::ir::{self as clif, BlockArg, InstBuilder, MemFlagsData};
 use cranelift_frontend::FunctionBuilder;
+use cranelift_module::FuncId;
 use runtime::raw::{
     FALSE_WORD, TAG_BOOLEAN, TAG_LAMBDA, TAG_LIST, TAG_NUMBER, TAG_STRING, TRUE_WORD,
 };
@@ -79,6 +80,7 @@ impl Tables {
 pub(crate) struct Environment<'a> {
     pub(crate) program: &'a Program,
     pub(crate) globals: &'a [*mut VariableCell],
+    pub(crate) lambda_functions: &'a [FuncId],
     pub(crate) tables: &'a mut Tables,
 }
 

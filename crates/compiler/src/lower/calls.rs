@@ -10,7 +10,7 @@ use super::values::{Operand, Scratch, Tag};
 use super::FunctionLowering;
 use crate::abi::{CLOSURE_CODE_OFFSET, RAW_SIZE, TAG_CELL_ARGUMENT};
 use crate::helpers::Helper;
-use crate::ir::{Arg, Call, Expr, GlobalId, KnownGlobal, VarRef};
+use crate::ir::{Arg, Call, Expr, GlobalId, KnownGlobal, LambdaId, VarRef};
 
 #[derive(Clone, Copy)]
 struct Arguments {
@@ -102,10 +102,12 @@ fn is_immediate(tag: u64) -> bool {
 impl FunctionLowering<'_, '_, '_> {
     pub(super) fn call(&mut self, call: &Call) -> Operand {
         if let Expr::Var(VarRef::Global(global)) = call.callee {
-            if let Some(KnownGlobal::Builtin(builtin)) =
-                self.environment.program.known_global(global)
-            {
-                return self.builtin_call(call, global, builtin);
+            match self.environment.program.known_global(global) {
+                Some(KnownGlobal::Builtin(builtin)) => {
+                    return self.builtin_call(call, global, builtin)
+                }
+                Some(KnownGlobal::Lambda(lambda)) => return self.lambda_call(call, global, lambda),
+                None => {}
             }
         }
         self.dynamic_call(call)
@@ -121,6 +123,27 @@ impl FunctionLowering<'_, '_, '_> {
         self.dispatch(callee, arguments, label);
         let result = self.load_entry(arguments.out());
         self.release(callee);
+        arguments.release(&mut self.scratch);
+        result
+    }
+
+    fn lambda_call(&mut self, call: &Call, global: GlobalId, lambda: LambdaId) -> Operand {
+        self.check_declared(VarRef::Global(global));
+        let arguments = self.arguments(&call.args);
+        let label = self.environment.tables.label(&call.label);
+        let function = self.environment.lambda_functions[lambda.0 as usize];
+        let callee = self.imports.entry(self.builder.func, function);
+        let closure = self.word(0);
+        let address = self.scratch_address(arguments.base);
+        let count = self.word(arguments.count as i64);
+        let out = self.scratch_address(arguments.out());
+        let call = self
+            .builder
+            .ins()
+            .call(callee, &[self.context, closure, address, count, out]);
+        let status = self.builder.inst_results(call)[0];
+        self.trace_on_error(status, label);
+        let result = self.load_entry(arguments.out());
         arguments.release(&mut self.scratch);
         result
     }

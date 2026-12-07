@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use cranelift_codegen::ir::types::I64;
 use cranelift_codegen::ir::{AbiParam, FuncRef, Function, SigRef, Signature};
 use cranelift_codegen::isa::TargetFrontendConfig;
@@ -23,6 +25,7 @@ pub(crate) struct Imports<'a> {
     entry_signature: &'a Signature,
     helper_refs: Vec<Option<FuncRef>>,
     entry_signature_ref: Option<SigRef>,
+    entry_refs: HashMap<FuncId, FuncRef>,
 }
 
 fn internal(error: ModuleError) -> Error {
@@ -103,6 +106,7 @@ impl Jit {
             entry_signature: &self.entry_signature,
             helper_refs: vec![None; Helper::ALL.len()],
             entry_signature_ref: None,
+            entry_refs: HashMap::new(),
         };
         build(
             &mut imports,
@@ -139,6 +143,13 @@ impl Imports<'_> {
             .declare_func_in_func(self.helper_ids[index], function);
         self.helper_refs[index] = Some(reference);
         reference
+    }
+
+    pub(crate) fn entry(&mut self, function: &mut Function, id: FuncId) -> FuncRef {
+        *self
+            .entry_refs
+            .entry(id)
+            .or_insert_with(|| self.module.declare_func_in_func(id, function))
     }
 
     pub(crate) fn entry_signature(&mut self, function: &mut Function) -> SigRef {

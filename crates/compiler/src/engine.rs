@@ -158,10 +158,10 @@ impl Context {
             &mut Environment {
                 program,
                 globals: &self.globals,
+                lambda_functions: &lambda_functions,
                 tables: &mut tables,
             },
             &unit_functions,
-            &lambda_functions,
         );
         self.constants = tables.constants;
         self.labels = tables.labels;
@@ -232,9 +232,9 @@ fn define_entries(
     jit: &mut Jit,
     environment: &mut Environment<'_>,
     unit_functions: &[FuncId],
-    lambda_functions: &[FuncId],
 ) -> Result<(), Error> {
     let program = environment.program;
+    let lambda_functions = environment.lambda_functions;
     for (lambda, &function) in program.lambdas.iter().zip(lambda_functions) {
         jit.define(function, |imports, builder| {
             lower::lower_lambda(environment, imports, builder, lambda)

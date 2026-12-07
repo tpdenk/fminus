@@ -253,3 +253,22 @@ fn inline_operator_failures_come_from_the_runtime() {
         &[],
     );
 }
+
+#[test]
+fn known_lambda_needs_its_declaration() {
+    assert_failure(
+        bare("f := \\-> g(); f(); g := \\-> 1;"),
+        "variable 'g' not found",
+        &["f"],
+    );
+    assert_failure(
+        bare("g := \\a, b -> a; g(1)"),
+        "expected at least 2 arguments, got 1",
+        &["g"],
+    );
+    assert_failure(
+        bare("inner := \\-> error('deep'); outer := \\-> inner(); outer()"),
+        "deep",
+        &["error<builtin>", "inner", "outer"],
+    );
+}
