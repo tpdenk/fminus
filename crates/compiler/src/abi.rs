@@ -1,4 +1,4 @@
-use std::alloc::{dealloc, Layout};
+use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::{offset_of, size_of, ManuallyDrop};
@@ -108,6 +108,11 @@ impl VariableCell {
         std::ptr::with_exposed_provenance_mut(cell.expose_provenance())
     }
 
+    pub(crate) unsafe fn retain(cell: *mut VariableCell) {
+        let references = &(*cell).references;
+        references.set(references.get() + 1);
+    }
+
     pub(crate) unsafe fn release(cell: *mut VariableCell) {
         let references = &(*cell).references;
         let remaining = references.get() - 1;
@@ -125,6 +130,35 @@ impl VariableCell {
 }
 
 impl ClosureRef {
+    pub(crate) unsafe fn allocate(
+        code: EntryPoint,
+        captures: *const RawValue,
+        capture_count: usize,
+    ) -> ClosureRef {
+        let layout = closure_layout(capture_count);
+        let Some(address) = NonZeroUsize::new(alloc(layout).expose_provenance()) else {
+            handle_alloc_error(layout)
+        };
+        let header: *mut ClosureHeader = std::ptr::with_exposed_provenance_mut(address.get());
+        header.write(ClosureHeader {
+            references: Cell::new(1),
+            code,
+            capture_count: capture_count as u64,
+        });
+        let slots = capture_slots(header);
+        for index in 0..capture_count {
+            let entry = captures.add(index).read();
+            if entry.tag == TAG_CELL_ARGUMENT {
+                VariableCell::retain(cell_at(entry.payload));
+            }
+            slots.add(index).write(entry);
+        }
+        ClosureRef {
+            address,
+            owner: PhantomData,
+        }
+    }
+
     pub(crate) fn header(&self) -> *mut ClosureHeader {
         std::ptr::with_exposed_provenance_mut(self.address.get())
     }
@@ -188,6 +222,16 @@ mod tests {
 
     use super::*;
 
+    unsafe extern "C" fn never_called(
+        _: *const Context,
+        _: *const ClosureHeader,
+        _: *mut RawValue,
+        _: u64,
+        _: *mut RawValue,
+    ) -> u64 {
+        STATUS_ERROR
+    }
+
     fn tag_of(value: NativeValue) -> u64 {
         let raw = value.into_raw();
         drop(unsafe { NativeValue::from_raw(raw) });
@@ -202,5 +246,31 @@ mod tests {
         assert_eq!(tag_of(NativeValue::text("t")), TAG_STRING);
         assert_eq!(tag_of(NativeValue::from(Vector::new())), TAG_LIST);
         assert_eq!(tag_of(NativeValue::Builtin(Builtin::Each)), TAG_BUILTIN);
+        let closure = unsafe { ClosureRef::allocate(never_called, std::ptr::null(), 0) };
+        assert_eq!(tag_of(NativeValue::Lambda(closure)), TAG_LAMBDA);
+    }
+
+    #[test]
+    fn closure_slots_retain_cells_and_own_values() {
+        let cell = VariableCell::allocate(NativeValue::text("cell").into_raw());
+        let captures = [
+            RawValue {
+                tag: TAG_CELL_ARGUMENT,
+                payload: cell.expose_provenance() as u64,
+            },
+            NativeValue::text("value").into_raw(),
+        ];
+        let closure = unsafe { ClosureRef::allocate(never_called, captures.as_ptr(), 2) };
+        let copy = closure.clone();
+        unsafe {
+            assert_eq!((*closure.header()).references.get(), 2);
+            assert_eq!((*cell).references.get(), 2);
+        }
+        drop(closure);
+        drop(copy);
+        unsafe {
+            assert_eq!((*cell).references.get(), 1);
+            VariableCell::release(cell);
+        }
     }
 }

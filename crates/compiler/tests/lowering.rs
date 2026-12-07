@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_values, bare};
+use common::{assert_failure, assert_std_values, assert_values, bare, shown};
 
 #[test]
 fn literals() {
@@ -96,4 +96,162 @@ fn list_indexing() {
 #[test]
 fn each_with_a_builtin() {
     assert_values(&[("[[1], [2]] each tail; 0", "0")]);
+}
+
+#[test]
+fn lambdas() {
+    assert_values(&[
+        ("f := \\x -> x; f(4)", "4"),
+        ("f := \\-> 7; f(1, 'extra')", "7"),
+        ("(\\x -> x + 1)(2)", "3"),
+        ("f := \\-> g(); g := \\-> 3; f()", "3"),
+        (
+            "fac := \\n -> if (n == 0) (1) else (n * fac(n - 1)); fac(10)",
+            "3628800",
+        ),
+        ("f := \\a, a -> a; f(1, 2)", "2"),
+        ("f := \\x -> (x := x + 1; x); f(1)", "2"),
+    ]);
+}
+
+#[test]
+fn callee_is_evaluated_before_the_arguments() {
+    assert_values(&[("f := \\a -> 1; g := \\a -> 2; f((f = g))", "1")]);
+}
+
+#[test]
+fn closure_replaces_its_own_global() {
+    assert_values(&[("f := (c := 7; \\-> (f = 0; c = c + 1; c)); f()", "8")]);
+}
+
+#[test]
+fn cells_and_captures() {
+    assert_values(&[
+        (
+            "mk := \\start -> (c := start; \\-> (c = c + 1; c)); f := mk(10); f(); f()",
+            "12",
+        ),
+        (
+            "cell := (x := 0; [\\-> x, \\v -> x = v]); g := cell(0); s := cell(1); s('hello'); g()",
+            "hello",
+        ),
+        ("mk := \\n -> (\\x -> x + n); add := mk(10); add(7)", "17"),
+        (
+            "a := (v := 1; \\-> (\\-> (v = v + 1; v))); b := a(); b(); b()",
+            "3",
+        ),
+        ("(x := 1; f := \\-> x; x = 2; f())", "2"),
+    ]);
+}
+
+#[test]
+fn reference_parameters() {
+    assert_values(&[
+        ("f := \\ref a -> (a = 9); x := 1; f(x); x", "9"),
+        ("f := \\a -> (a = 9); x := 1; f(x); x", "1"),
+        ("f := \\ref a -> (a = 9; a); f(1)", "9"),
+        (
+            "mk := \\ref v -> (\\-> v = v + 1); x := 0; inc := mk(x); inc(); inc(); x",
+            "2",
+        ),
+        (
+            "fwd := \\ref v, f -> f(v); set := \\ref v -> (v = 5); x := 1; fwd(x, set); x",
+            "5",
+        ),
+        (
+            "x := 1; bump := \\-> (x = x + 1); f := \\ref v, g -> (g(); v); f(x, bump)",
+            "2",
+        ),
+        ("(x := 1; f := \\ref v -> (v = v + 1); f(x); f(x); x)", "3"),
+    ]);
+}
+
+#[test]
+fn plain_parameters_read_cells_at_call_time() {
+    assert_values(&[("f := \\a, b -> a + b; y := 1; f(y, (y = 5))", "10")]);
+}
+
+#[test]
+fn arguments_run_left_to_right() {
+    assert_values(&[(
+        "log := []; f := \\a, b -> 0; f((log = log append 1), (log = log append 2)); log",
+        "[1, 2]",
+    )]);
+}
+
+#[test]
+fn each_calls_back_into_native_code() {
+    assert_values(&[
+        ("acc := 0; [1, 2, 3] each \\v -> (acc = acc + v); acc", "6"),
+        ("n := 0; [1, 2] each \\-> (n = n + 1); n", "2"),
+        ("[[1], [2]] each tail; 0", "0"),
+        (
+            "(acc := []; [1, 2, 3, 4, 5] each \\a -> (acc = acc append [a, 1, 2, 3, 4]); acc(4))",
+            "[5, 1, 2, 3, 4]",
+        ),
+    ]);
+}
+
+#[test]
+fn local_shadows_a_builtin() {
+    assert_values(&[
+        ("(print := 1; print = 2; print)", "2"),
+        ("(source := \\p -> p; source('x'))", "x"),
+    ]);
+}
+
+#[test]
+fn constants_span_every_library_unit() {
+    assert_eq!(
+        shown(compiler::run(&[
+            "set := \\ref v -> (v = 2;); g := \\-> set(h);",
+            "h := 1;",
+            "g(); h",
+        ])),
+        "1"
+    );
+    assert_eq!(
+        shown(compiler::run(&["k := 1;", "f := \\ref v -> (v = 2;); f(k); k"])),
+        "1"
+    );
+    assert_eq!(shown(compiler::run(&["k := 1;", "x := 1; x = 2; x"])), "2");
+}
+
+const INCLUDED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/included.fm");
+
+fn with_fixture(program: &str) -> String {
+    program.replace("FIXTURE", INCLUDED)
+}
+
+#[test]
+fn include_runs_the_file_in_the_global_scope() {
+    assert_eq!(shown(bare(&with_fixture("source('FIXTURE')"))), "42");
+    assert_eq!(shown(bare(&with_fixture("source 'FIXTURE'"))), "42");
+    assert_eq!(
+        shown(bare(&with_fixture(
+            "f := \\-> (local := 1; source('FIXTURE')); [f(), x_from_file]"
+        ))),
+        "[42, 41]"
+    );
+}
+
+#[test]
+fn second_include_fails_inside_the_file() {
+    assert_failure(
+        bare(&with_fixture("source('FIXTURE'); source('FIXTURE')")),
+        "variable 'x_from_file' already declared",
+        &["source<builtin>"],
+    );
+}
+
+#[test]
+fn with_the_standard_library() {
+    assert_std_values(&[
+        ("[1, 2, 3] map \\x -> x * 2", "[2, 4, 6]"),
+        ("[1, 2, 3] fold \\a, b -> a + b", "6"),
+        ("'-42' then atoi", "-42"),
+        ("7 mod 3", "1"),
+        ("l := [1, 2, 3]; l push_back 4", "[1, 2, 3, 4]"),
+        ("[1, 2, 3, 4] take 2", "[1, 2]"),
+    ]);
 }

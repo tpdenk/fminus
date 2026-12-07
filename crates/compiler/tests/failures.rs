@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_failure, bare};
+use common::{assert_failure, bare, failure};
 
 #[test]
 fn variable_failures() {
@@ -86,4 +86,98 @@ fn dynamic_source_reaches_the_builtin() {
     assert_failure(bare("load := source; load('x.fm')"), dynamic, &["load<builtin>"]);
     assert_failure(bare("source(1)"), dynamic, &["source<builtin>"]);
     assert_failure(bare("source('a', 'b')"), dynamic, &["source<builtin>"]);
+}
+
+#[test]
+fn lambda_failures_carry_the_call_labels() {
+    assert_failure(
+        bare("f := \\a -> a; f(missing)"),
+        "variable 'missing' not found",
+        &[],
+    );
+    assert_failure(
+        bare("bar := \\-> error('bar'); foo := \\-> bar(); x := \\-> foo(); x()"),
+        "bar",
+        &["error<builtin>", "bar", "foo", "x"],
+    );
+    assert_failure(
+        bare("f := \\-> error('x'); (f)()"),
+        "x",
+        &["error<builtin>", "<unknown>"],
+    );
+    assert_failure(
+        bare("f := \\v -> error('boom'); [1] each f"),
+        "boom",
+        &["error<builtin>", "<each>", "each<builtin>"],
+    );
+}
+
+#[test]
+fn missing_arguments_fail_inside_the_callee() {
+    assert_failure(
+        bare("f := \\a, b -> a; f(1)"),
+        "expected at least 2 arguments, got 1",
+        &["f"],
+    );
+    assert_failure(
+        bare("f := \\a -> a; [1] each \\-> f()"),
+        "expected at least 1 arguments, got 0",
+        &["f", "<each>", "each<builtin>"],
+    );
+    assert_failure(
+        bare("f := \\ref a -> a; g := f; g()"),
+        "expected at least 1 arguments, got 0",
+        &["g"],
+    );
+}
+
+#[test]
+fn constant_assignment_fails_in_a_library_function() {
+    assert_failure(
+        compiler::run(&["f := \\-> (y = 1);", "y := 0;", "f(); y"]),
+        "cannot assign to constant 'y'",
+        &["f"],
+    );
+    assert_failure(
+        compiler::run(&["y = 1;", "y := 0;", "0"]),
+        "cannot assign to constant 'y'",
+        &[],
+    );
+    assert_failure(
+        compiler::run(&["k := 1;", "k = 2"]),
+        "cannot assign to constant 'k'",
+        &[],
+    );
+    assert_failure(
+        compiler::run(&["k := 1;", "k := 2;"]),
+        "variable 'k' already declared",
+        &[],
+    );
+}
+
+#[test]
+fn missing_include_fails_without_a_label() {
+    let (message, trace) = failure(bare("source('/nonexistent/x.fm')"));
+    assert!(
+        message.starts_with("cannot read file '/nonexistent/x.fm': "),
+        "{message}"
+    );
+    assert!(trace.is_empty());
+    assert_eq!(
+        bare("if (false) (source('/nonexistent/x.fm')) else (1)")
+            .unwrap()
+            .unwrap()
+            .number(),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_failed_run_leaves_the_thread_usable() {
+    assert_failure(
+        bare("x := [1, 2, 3]; y := 'abc'; z := \\-> x; error('stop')"),
+        "stop",
+        &["error<builtin>"],
+    );
+    assert_eq!(bare("1 + 1").unwrap().unwrap().number(), Some(2));
 }

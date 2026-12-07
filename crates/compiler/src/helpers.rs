@@ -2,13 +2,14 @@ use std::any::Any;
 use std::mem::ManuallyDrop;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use runtime::{Error, RawValue, Value};
+use runtime::{Error, LambdaWord, RawValue, Value};
 
 use crate::abi::{
-    assert_word, cell_at, retained, NativeValue, VariableCell, STATUS_ERROR, STATUS_OK,
-    TAG_CELL_ARGUMENT,
+    assert_word, cell_at, retained, ClosureRef, NativeValue, VariableCell, STATUS_ERROR,
+    STATUS_OK, TAG_CELL_ARGUMENT,
 };
 use crate::engine::Context;
+use crate::ir::{UnitId, INCLUDE_TRACE_LABEL};
 
 macro_rules! helpers {
     ($( $variant:ident = fn $name:ident($($argument:ident: $kind:ty),*) $(-> $result:ty)? $body:block )*) => {
@@ -61,16 +62,40 @@ helpers! {
             .collect();
         list.into_raw().payload
     }
+    // Ownership: Consumes the value entries. Borrows the cells. Returns one owned closure.
+    ClosureNew = fn closure_new(context: *const Context, lambda: u64, captures: *mut RawValue) -> u64 {
+        let entry = (*context).lambda(lambda);
+        ClosureRef::allocate(entry.code, captures, entry.capture_count).into_word()
+    }
+    // Ownership: Consumes the entries.
+    DropArguments = fn drop_arguments(arguments: *mut RawValue, count: u64) {
+        drop_entries(arguments, count as usize);
+    }
     // Ownership: Borrows the callee. Consumes the arguments. Writes one owned value to out on success.
     Call = fn call(context: *const Context, callee_tag: u64, callee_payload: u64, arguments: *mut RawValue, count: u64, out: *mut RawValue, label: u64) -> u64 {
         let context = &*context;
         let callee = RawValue { tag: callee_tag, payload: callee_payload };
         guard(context, || dispatch(context, callee, arguments, count as usize, out, label))
     }
+    // Ownership: Writes one owned value to out on success.
+    Include = fn include(context: *const Context, unit: u64, out: *mut RawValue) -> u64 {
+        let context = &*context;
+        guard(context, || {
+            let value = context
+                .run_unit(UnitId(unit as u32))
+                .map_err(|error| error.traced(INCLUDE_TRACE_LABEL))?;
+            out.write(value.into_raw());
+            Ok(())
+        })
+    }
     // Contract: always returns STATUS_ERROR; native code branches on it.
     Fail = fn fail(context: *const Context, failure: u64) -> u64 {
         let context = &*context;
         guard(context, || Err(context.failure(failure)))
+    }
+    // Contract: always returns STATUS_ERROR; native code branches on it.
+    FailArity = fn fail_arity(context: *const Context, parameters: u64, arguments: u64) -> u64 {
+        guard(&*context, || Err(Error::missing_arguments(parameters as usize, arguments as usize)))
     }
 }
 

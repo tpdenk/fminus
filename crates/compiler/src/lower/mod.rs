@@ -5,17 +5,22 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::{I64, I8};
-use cranelift_codegen::ir::{self as clif, BlockArg, InstBuilder};
+use cranelift_codegen::ir::{self as clif, BlockArg, InstBuilder, MemFlagsData};
 use cranelift_frontend::FunctionBuilder;
-use runtime::raw::{FALSE_WORD, TAG_BOOLEAN, TAG_LIST, TAG_NUMBER, TAG_STRING, TRUE_WORD};
+use runtime::raw::{
+    FALSE_WORD, TAG_BOOLEAN, TAG_LAMBDA, TAG_LIST, TAG_NUMBER, TAG_STRING, TRUE_WORD,
+};
 use runtime::{Error, RawValue, Vector};
 
 use crate::abi::{
-    NativeValue, VariableCell, RAW_PAYLOAD_OFFSET, RAW_SIZE, RAW_TAG_OFFSET, STATUS_ERROR,
-    STATUS_OK,
+    NativeValue, VariableCell, CLOSURE_CAPTURES_OFFSET, RAW_PAYLOAD_OFFSET, RAW_SIZE,
+    RAW_TAG_OFFSET, STATUS_ERROR, STATUS_OK, TAG_CELL_ARGUMENT,
 };
 use crate::helpers::Helper;
-use crate::ir::{self, Expr, Failure, Local, LocalId, Program, Statement, Unit};
+use crate::ir::{
+    self, Expr, Failure, Lambda, LambdaId, Local, LocalId, LocalKind, Program, Statement, Unit,
+    UnitId,
+};
 use crate::jit::Imports;
 
 use values::{Operand, Scratch, Storage, Tag};
@@ -82,8 +87,12 @@ struct FunctionLowering<'l, 'p, 'j> {
     imports: &'l mut Imports<'j>,
     builder: FunctionBuilder<'l>,
     context: clif::Value,
+    closure: clif::Value,
+    arguments: clif::Value,
+    argument_count: clif::Value,
     out: clif::Value,
     storage: Vec<Storage>,
+    capture_cells: Vec<Option<clif::Value>>,
     scratch: Scratch,
     error_exit: clif::Block,
 }
@@ -94,8 +103,29 @@ pub(crate) fn lower_unit(
     builder: FunctionBuilder<'_>,
     unit: &Unit,
 ) {
-    let mut lowering = FunctionLowering::new(environment, imports, builder, &unit.locals);
+    let mut lowering = FunctionLowering::new(environment, imports, builder, &unit.locals, 0);
     let result = lowering.block(&unit.body);
+    lowering.finish(result);
+}
+
+pub(crate) fn lower_lambda(
+    environment: &mut Environment<'_>,
+    imports: &mut Imports<'_>,
+    builder: FunctionBuilder<'_>,
+    lambda: &Lambda,
+) {
+    let mut lowering = FunctionLowering::new(
+        environment,
+        imports,
+        builder,
+        &lambda.locals,
+        lambda.captures.len(),
+    );
+    lowering.prologue(lambda);
+    let result = lowering.expr(&lambda.body);
+    for &parameter in lambda.params.iter().rev() {
+        lowering.release_local(parameter);
+    }
     lowering.finish(result);
 }
 
@@ -115,13 +145,20 @@ impl<'l, 'p, 'j> FunctionLowering<'l, 'p, 'j> {
         imports: &'l mut Imports<'j>,
         mut builder: FunctionBuilder<'l>,
         locals: &[Local],
+        capture_count: usize,
     ) -> Self {
         let entry = builder.create_block();
         builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
         builder.seal_block(entry);
-        let context = builder.block_params(entry)[0];
-        let out = builder.block_params(entry)[4];
+        let parameters = builder.block_params(entry);
+        let (context, closure, arguments, argument_count, out) = (
+            parameters[0],
+            parameters[1],
+            parameters[2],
+            parameters[3],
+            parameters[4],
+        );
         let error_exit = builder.create_block();
         builder.set_cold_block(error_exit);
         let storage = locals
@@ -134,11 +171,141 @@ impl<'l, 'p, 'j> FunctionLowering<'l, 'p, 'j> {
             imports,
             builder,
             context,
+            closure,
+            arguments,
+            argument_count,
             out,
             storage,
+            capture_cells: vec![None; capture_count],
             scratch,
             error_exit,
         }
+    }
+
+    fn prologue(&mut self, lambda: &Lambda) {
+        for (index, capture) in lambda.captures.iter().enumerate() {
+            if capture.by_cell {
+                self.capture_cells[index] = Some(self.load_capture(index, RAW_PAYLOAD_OFFSET));
+            }
+        }
+        let parameters = lambda.params.len();
+        if parameters > 0 {
+            let short = self.builder.ins().icmp_imm_u(
+                IntCC::UnsignedLessThan,
+                self.argument_count,
+                parameters as i64,
+            );
+            let cold = self.builder.create_block();
+            let bind = self.builder.create_block();
+            self.builder.set_cold_block(cold);
+            self.builder.ins().brif(short, cold, &[], bind, &[]);
+            self.switch_sealed(cold);
+            let expected = self.word(parameters as i64);
+            let status = self.call_word(
+                Helper::FailArity,
+                &[self.context, expected, self.argument_count],
+            );
+            self.builder.ins().return_(&[status]);
+            self.switch_sealed(bind);
+        }
+        for (index, &parameter) in lambda.params.iter().enumerate() {
+            let offset = RAW_SIZE * index as i32;
+            let tag = self.load(self.arguments, offset + RAW_TAG_OFFSET);
+            let payload = self.load(self.arguments, offset + RAW_PAYLOAD_OFFSET);
+            let is_cell =
+                self.builder
+                    .ins()
+                    .icmp_imm_u(IntCC::Equal, tag, TAG_CELL_ARGUMENT as i64);
+            match lambda.locals[parameter.0 as usize].kind {
+                LocalKind::ReferenceParameter => {
+                    self.bind_reference_parameter(parameter, is_cell, tag, payload)
+                }
+                LocalKind::ValueParameter | LocalKind::Declared => {
+                    self.bind_value_parameter(parameter, is_cell, tag, payload)
+                }
+            }
+        }
+        let extra = self.builder.ins().icmp_imm_u(
+            IntCC::UnsignedGreaterThan,
+            self.argument_count,
+            parameters as i64,
+        );
+        self.guarded(extra, |this| {
+            let first = this
+                .builder
+                .ins()
+                .iadd_imm_s(this.arguments, (RAW_SIZE as usize * parameters) as i64);
+            let rest = this
+                .builder
+                .ins()
+                .iadd_imm_s(this.argument_count, -(parameters as i64));
+            this.call_void(Helper::DropArguments, &[first, rest]);
+        });
+    }
+
+    fn bind_value_parameter(
+        &mut self,
+        parameter: LocalId,
+        is_cell: clif::Value,
+        tag: clif::Value,
+        payload: clif::Value,
+    ) {
+        let from_cell = self.builder.create_block();
+        let bound = self.builder.create_block();
+        let bound_tag = self.builder.append_block_param(bound, I64);
+        let bound_payload = self.builder.append_block_param(bound, I64);
+        self.builder.ins().brif(
+            is_cell,
+            from_cell,
+            &[],
+            bound,
+            &[BlockArg::Value(tag), BlockArg::Value(payload)],
+        );
+        self.switch_sealed(from_cell);
+        let value = self.load_cell(payload);
+        self.retain(value);
+        self.jump_with(bound, value);
+        self.switch_sealed(bound);
+        self.bind(
+            parameter,
+            Operand {
+                tag: Tag::Dynamic(bound_tag),
+                payload: bound_payload,
+            },
+        );
+    }
+
+    fn bind_reference_parameter(
+        &mut self,
+        parameter: LocalId,
+        is_cell: clif::Value,
+        tag: clif::Value,
+        payload: clif::Value,
+    ) {
+        let alias = self.builder.create_block();
+        let fresh = self.builder.create_block();
+        let bound = self.builder.create_block();
+        let cell = self.builder.append_block_param(bound, I64);
+        self.builder.ins().brif(is_cell, alias, &[], fresh, &[]);
+        self.switch_sealed(alias);
+        self.increment(payload);
+        self.builder.ins().jump(bound, &[BlockArg::Value(payload)]);
+        self.switch_sealed(fresh);
+        let created = self.call_word(Helper::CellNew, &[tag, payload]);
+        self.builder.ins().jump(bound, &[BlockArg::Value(created)]);
+        self.switch_sealed(bound);
+        self.bind_cell(parameter, cell);
+    }
+
+    // Invariant: capture entries are immutable, and the caller keeps the closure alive for the whole call; so the loads are readonly.
+    fn load_capture(&mut self, index: usize, offset: i32) -> clif::Value {
+        let flags = MemFlagsData::trusted().with_readonly(true);
+        self.builder.ins().load(
+            I64,
+            flags,
+            self.closure,
+            CLOSURE_CAPTURES_OFFSET + RAW_SIZE * index as i32 + offset,
+        )
     }
 
     fn finish(mut self, result: Operand) {
@@ -220,16 +387,47 @@ impl<'l, 'p, 'j> FunctionLowering<'l, 'p, 'j> {
                 self.nil()
             }
             Expr::Call(call) => self.call(call),
-            Expr::Lambda(_) => self.unsupported("lambda"),
-            Expr::Include(_) => self.unsupported("include"),
+            Expr::Lambda(lambda) => self.lambda(*lambda),
+            Expr::Include(unit) => self.include(*unit),
         }
     }
 
-    fn unsupported(&mut self, node: &str) -> Operand {
-        self.fail_now(Error::new(format!(
-            "internal compiler error: no lowering for {node} yet"
-        )));
-        self.nil()
+    fn lambda(&mut self, id: LambdaId) -> Operand {
+        let program = self.environment.program;
+        let captures = &program.lambda(id).captures;
+        let lambda = self.word(id.0 as i64);
+        let closure = if captures.is_empty() {
+            let none = self.word(0);
+            self.call_word(Helper::ClosureNew, &[self.context, lambda, none])
+        } else {
+            let bytes = RAW_SIZE * captures.len() as i32;
+            let base = self.scratch.allocate(bytes);
+            for (index, capture) in captures.iter().enumerate() {
+                let entry = if capture.by_cell {
+                    let cell = self.cell_pointer(capture.source);
+                    Operand::known(TAG_CELL_ARGUMENT, cell)
+                } else {
+                    self.read(capture.source)
+                };
+                self.store_entry(base + RAW_SIZE * index as i32, entry);
+            }
+            let address = self.scratch_address(base);
+            let closure = self.call_word(Helper::ClosureNew, &[self.context, lambda, address]);
+            self.scratch.release(bytes);
+            closure
+        };
+        Operand::known(TAG_LAMBDA, closure)
+    }
+
+    fn include(&mut self, unit: UnitId) -> Operand {
+        let out = self.scratch.allocate(RAW_SIZE);
+        let unit = self.word(unit.0 as i64);
+        let address = self.scratch_address(out);
+        let status = self.call_word(Helper::Include, &[self.context, unit, address]);
+        self.exit_on_error(status);
+        let result = self.load_entry(out);
+        self.scratch.release(RAW_SIZE);
+        result
     }
 
     fn constant(&mut self, tag: u64, payload: u64) -> Operand {

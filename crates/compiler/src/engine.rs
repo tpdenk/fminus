@@ -32,7 +32,13 @@ pub(crate) struct Context {
     constants: Vec<RawValue>,
     labels: Vec<String>,
     failures: Vec<Error>,
+    lambdas: Vec<LambdaEntry>,
     units: Vec<UnitEntry>,
+}
+
+pub(crate) struct LambdaEntry {
+    pub(crate) code: EntryPoint,
+    pub(crate) capture_count: usize,
 }
 
 struct UnitEntry {
@@ -56,6 +62,7 @@ impl Context {
             constants: Vec::new(),
             labels: Vec::new(),
             failures: Vec::new(),
+            lambdas: Vec::new(),
             units: Vec::new(),
         }
     }
@@ -77,6 +84,10 @@ impl Context {
 
     pub(crate) fn label(&self, label: u64) -> &str {
         &self.labels[label as usize]
+    }
+
+    pub(crate) fn lambda(&self, lambda: u64) -> &LambdaEntry {
+        &self.lambdas[lambda as usize]
     }
 
     pub(crate) fn call_closure(
@@ -136,6 +147,7 @@ impl Context {
 
     fn generate(&mut self, jit: &mut Jit, program: &Program) -> Result<(), Error> {
         let unit_functions = declare_entries(jit, program.units.len())?;
+        let lambda_functions = declare_entries(jit, program.lambdas.len())?;
         let mut tables = Tables::default();
         let defined = define_entries(
             jit,
@@ -145,12 +157,22 @@ impl Context {
                 tables: &mut tables,
             },
             &unit_functions,
+            &lambda_functions,
         );
         self.constants = tables.constants;
         self.labels = tables.labels;
         self.failures = tables.failures;
         defined?;
         jit.finalize()?;
+        self.lambdas = program
+            .lambdas
+            .iter()
+            .zip(&lambda_functions)
+            .map(|(lambda, function)| LambdaEntry {
+                code: jit.entry_point(*function),
+                capture_count: lambda.captures.len(),
+            })
+            .collect();
         self.units = program
             .units
             .iter()
@@ -206,8 +228,14 @@ fn define_entries(
     jit: &mut Jit,
     environment: &mut Environment<'_>,
     unit_functions: &[FuncId],
+    lambda_functions: &[FuncId],
 ) -> Result<(), Error> {
     let program = environment.program;
+    for (lambda, &function) in program.lambdas.iter().zip(lambda_functions) {
+        jit.define(function, |imports, builder| {
+            lower::lower_lambda(environment, imports, builder, lambda)
+        })?;
+    }
     for (unit, &function) in program.units.iter().zip(unit_functions) {
         jit.define(function, |imports, builder| {
             lower::lower_unit(environment, imports, builder, unit)

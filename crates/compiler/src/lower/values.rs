@@ -287,7 +287,7 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
                 Storage::Cell { pointer } => self.builder.use_var(pointer),
                 Storage::Value { .. } => unreachable!("a local passed as binding has a cell"),
             },
-            VarRef::Capture(_) => unreachable!("a unit body has no captures"),
+            VarRef::Capture(index) => self.capture_cell(index),
             VarRef::Global(global) => self.global_address(global),
         }
     }
@@ -310,7 +310,13 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
                     self.load_cell(cell)
                 }
             },
-            VarRef::Capture(_) => unreachable!("a unit body has no captures"),
+            VarRef::Capture(index) => match self.capture_cells[index as usize] {
+                Some(cell) => self.load_cell(cell),
+                None => Operand {
+                    tag: Tag::Dynamic(self.load_capture(index as usize, RAW_TAG_OFFSET)),
+                    payload: self.load_capture(index as usize, RAW_PAYLOAD_OFFSET),
+                },
+            },
             VarRef::Global(global) => {
                 let cell = self.global_address(global);
                 let tag = self.load(cell, CELL_TAG_OFFSET);
@@ -326,7 +332,11 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
         }
     }
 
-    fn load_cell(&mut self, cell: clif::Value) -> Operand {
+    fn capture_cell(&mut self, index: u32) -> clif::Value {
+        self.capture_cells[index as usize].expect("a capture that needs a cell is a cell entry")
+    }
+
+    pub(super) fn load_cell(&mut self, cell: clif::Value) -> Operand {
         let tag = self.load(cell, CELL_TAG_OFFSET);
         let payload = self.load(cell, CELL_PAYLOAD_OFFSET);
         Operand {
@@ -348,11 +358,18 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
                 self.builder.def_var(tag, tag_word);
                 self.builder.def_var(payload, value.payload);
             }
-            Storage::Cell { pointer } => {
+            Storage::Cell { .. } => {
                 let tag = self.tag_value(value.tag);
                 let cell = self.call_word(Helper::CellNew, &[tag, value.payload]);
-                self.builder.def_var(pointer, cell);
+                self.bind_cell(local, cell);
             }
+        }
+    }
+
+    pub(super) fn bind_cell(&mut self, local: LocalId, cell: clif::Value) {
+        match self.storage[local.0 as usize] {
+            Storage::Cell { pointer } => self.builder.def_var(pointer, cell),
+            Storage::Value { .. } => unreachable!("a reference parameter has a cell"),
         }
     }
 
@@ -405,7 +422,10 @@ impl<'p> FunctionLowering<'_, 'p, '_> {
                     self.replace_cell(cell, value)
                 }
             },
-            VarRef::Capture(_) => unreachable!("a unit body has no captures"),
+            VarRef::Capture(index) => {
+                let cell = self.capture_cell(index);
+                self.replace_cell(cell, value)
+            }
             VarRef::Global(global) => {
                 let cell = self.global_address(global);
                 let tag = self.load(cell, CELL_TAG_OFFSET);
